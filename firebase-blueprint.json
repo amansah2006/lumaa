@@ -1,0 +1,212 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public creator profile document with zero PII (no email or phone).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the user." },
+        "displayName": { "type": "string", "description": "Public display name." },
+        "username": { "type": "string", "description": "Unique-style handle without @ prefix." },
+        "bio": { "type": "string", "description": "Short creator biography." },
+        "avatarBase64": { "type": "string", "description": "Optional compressed JPEG Base64 avatar." },
+        "avatarUrl": { "type": "string", "description": "Optional Google profile photo URL." },
+        "followersCount": { "type": "integer", "description": "Total follower count." },
+        "followingCount": { "type": "integer", "description": "Total following count." },
+        "postsCount": { "type": "integer", "description": "Total published posts and reels." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "displayName", "username", "bio", "followersCount", "followingCount", "postsCount", "createdAt", "updatedAt"]
+    },
+    "Post": {
+      "title": "Post",
+      "description": "Published photo post or vertical visual reel.",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string", "description": "Firebase Auth UID of the creator." },
+        "authorUsername": { "type": "string", "description": "Creator handle snapshot." },
+        "authorName": { "type": "string", "description": "Creator display name snapshot." },
+        "authorAvatarBase64": { "type": "string", "description": "Optional creator avatar Base64." },
+        "authorAvatarUrl": { "type": "string", "description": "Optional creator avatar URL." },
+        "imageBase64": { "type": "string", "description": "Optional compressed JPEG Base64 media." },
+        "templateKey": { "type": "string", "description": "Optional bundled drawable key." },
+        "filterId": { "type": "string", "description": "Applied filter identifier." },
+        "caption": { "type": "string", "description": "Post caption text." },
+        "location": { "type": "string", "description": "Optional location label." },
+        "tags": { "type": "array", "description": "Bounded list of hashtag strings (max 15)." },
+        "category": { "type": "string", "description": "Discovery category label." },
+        "likesCount": { "type": "integer", "description": "Aggregate like counter." },
+        "commentsCount": { "type": "integer", "description": "Aggregate comment counter." },
+        "mediaType": { "type": "string", "enum": ["POST", "REEL"], "description": "Feed post or vertical reel." },
+        "audioLabel": { "type": "string", "description": "Optional ambient track label for reels." },
+        "visibility": { "type": "string", "enum": ["PUBLIC"], "description": "Visibility scope." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." }
+      },
+      "required": ["authorId", "authorUsername", "authorName", "filterId", "caption", "tags", "category", "likesCount", "commentsCount", "mediaType", "visibility", "createdAt"]
+    },
+    "LikeRecord": {
+      "title": "LikeRecord",
+      "description": "Idempotent per-user like record on a post.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "UID of the user who liked the post." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["userId", "createdAt"]
+    },
+    "Comment": {
+      "title": "Comment",
+      "description": "Comment document attached to a post or reel.",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string", "description": "UID of the commenter." },
+        "authorUsername": { "type": "string", "description": "Commenter handle." },
+        "authorAvatarBase64": { "type": "string", "description": "Optional Base64 avatar." },
+        "authorAvatarUrl": { "type": "string", "description": "Optional avatar URL." },
+        "text": { "type": "string", "description": "Comment body text." },
+        "visibility": { "type": "string", "enum": ["PUBLIC"], "description": "Visibility scope." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["authorId", "authorUsername", "text", "visibility", "createdAt"]
+    },
+    "Story": {
+      "title": "Story",
+      "description": "Ephemeral visual story entry.",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string", "description": "UID of story creator." },
+        "authorUsername": { "type": "string", "description": "Creator handle." },
+        "authorAvatarBase64": { "type": "string", "description": "Optional Base64 avatar." },
+        "authorAvatarUrl": { "type": "string", "description": "Optional avatar URL." },
+        "imageBase64": { "type": "string", "description": "Optional compressed Base64 story image." },
+        "templateKey": { "type": "string", "description": "Optional bundled drawable key." },
+        "caption": { "type": "string", "description": "Optional overlay text." },
+        "viewerIds": { "type": "array", "description": "Bounded list of viewer UIDs." },
+        "visibility": { "type": "string", "enum": ["PUBLIC"], "description": "Visibility scope." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["authorId", "authorUsername", "caption", "viewerIds", "visibility", "createdAt"]
+    },
+    "SavedPostRef": {
+      "title": "SavedPostRef",
+      "description": "Private user bookmark referencing a post ID.",
+      "type": "object",
+      "properties": {
+        "postId": { "type": "string", "description": "Bookmarked post ID." },
+        "savedAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["postId", "savedAt"]
+    },
+    "FollowRef": {
+      "title": "FollowRef",
+      "description": "Following relationship reference.",
+      "type": "object",
+      "properties": {
+        "targetUid": { "type": "string", "description": "Followed user UID." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["targetUid", "createdAt"]
+    },
+    "FollowerRef": {
+      "title": "FollowerRef",
+      "description": "Follower relationship reference.",
+      "type": "object",
+      "properties": {
+        "followerUid": { "type": "string", "description": "Follower user UID." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["followerUid", "createdAt"]
+    },
+    "NotificationItem": {
+      "title": "NotificationItem",
+      "description": "In-app activity notification.",
+      "type": "object",
+      "properties": {
+        "recipientId": { "type": "string", "description": "Recipient user UID." },
+        "actorId": { "type": "string", "description": "Actor user UID." },
+        "actorUsername": { "type": "string", "description": "Actor handle." },
+        "type": { "type": "string", "enum": ["LIKE", "COMMENT", "FOLLOW", "MESSAGE"], "description": "Notification kind." },
+        "targetPostId": { "type": "string", "description": "Optional related post ID." },
+        "previewText": { "type": "string", "description": "Short notification preview." },
+        "seen": { "type": "boolean", "description": "Whether notification has been viewed." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["recipientId", "actorId", "actorUsername", "type", "previewText", "seen", "createdAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "Direct message thread metadata between two participants.",
+      "type": "object",
+      "properties": {
+        "participantUids": { "type": "array", "description": "Pair of participant UIDs." },
+        "participantNames": { "type": "object", "description": "Map of UID to display name." },
+        "participantUsernames": { "type": "object", "description": "Map of UID to handle." },
+        "lastMessageText": { "type": "string", "description": "Latest message preview." },
+        "lastSenderId": { "type": "string", "description": "UID of latest sender." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["participantUids", "participantNames", "participantUsernames", "lastMessageText", "lastSenderId", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Direct message inside a conversation with denormalized participantUids.",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string", "description": "UID of sender." },
+        "participantUids": { "type": "array", "description": "Denormalized pair of participant UIDs." },
+        "text": { "type": "string", "description": "Message text body." },
+        "likedBy": { "type": "array", "description": "UIDs that hearted this message." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["senderId", "participantUids", "text", "likedBy", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Public creator profiles without PII."
+    },
+    "/posts/{postId}": {
+      "schema": { "$ref": "#/entities/Post" },
+      "description": "Shared photo posts and vertical visual reels."
+    },
+    "/posts/{postId}/likes/{likeUserId}": {
+      "schema": { "$ref": "#/entities/LikeRecord" },
+      "description": "Per-user like records."
+    },
+    "/posts/{postId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/Comment" },
+      "description": "Comments on posts and reels."
+    },
+    "/stories/{storyId}": {
+      "schema": { "$ref": "#/entities/Story" },
+      "description": "Active community visual stories."
+    },
+    "/users/{userId}/saved/{postId}": {
+      "schema": { "$ref": "#/entities/SavedPostRef" },
+      "description": "Private saved bookmarks."
+    },
+    "/users/{userId}/following/{targetUid}": {
+      "schema": { "$ref": "#/entities/FollowRef" },
+      "description": "Private list of accounts this user follows."
+    },
+    "/users/{userId}/followers/{followerUid}": {
+      "schema": { "$ref": "#/entities/FollowerRef" },
+      "description": "Follower relationship entries."
+    },
+    "/users/{userId}/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/NotificationItem" },
+      "description": "Private real-time notifications inbox."
+    },
+    "/conversations/{convId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "Direct message thread metadata."
+    },
+    "/conversations/{convId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Direct messages within a conversation."
+    }
+  }
+}

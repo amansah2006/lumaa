@@ -1,0 +1,6 @@
+{
+  "name": "Luma",
+  "description": "Social photo and short-form reel sharing app with stories, live filters, explore discovery, direct messages, and AI caption suggestions.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
