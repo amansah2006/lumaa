@@ -248,4 +248,28 @@ class LumaComposeRobolectricTest {
         assertEquals(0, (vm.activeComments.value as UiState.Success).data.size)
         assertEquals(0L, (vm.postsState.value as UiState.Success).data.first().commentsCount)
     }
+
+    @Test
+    fun `LumaViewModel offline mode supports curated creators, direct messages, and message hearts`() = runTest {
+        val vm = com.example.viewmodel.LumaViewModel(
+            currentUserId = "demo_user",
+            socialRepo = null,
+        )
+
+        val creators = vm.allCreators.value
+        val other = creators.first { it.userId == "demo_creator_kenji" }
+        vm.openConversation(other.userId)
+        vm.sendMessage(other, "Loved the Tokyo rain shot!")
+
+        val messages = (vm.activeMessages.value as UiState.Success).data
+        assertEquals(1, messages.size)
+        assertEquals("Loved the Tokyo rain shot!", messages.first().text)
+
+        val convs = (vm.conversationsState.value as UiState.Success).data
+        assertEquals(1, convs.size)
+
+        vm.toggleMessageHeart(other.userId, messages.first())
+        val updated = (vm.activeMessages.value as UiState.Success).data.first()
+        assertTrue("demo_user" in updated.likedBy)
+    }
 }

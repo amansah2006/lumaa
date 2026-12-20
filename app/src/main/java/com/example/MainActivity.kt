@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import com.example.data.configureAppCheck
 import com.example.data.isFirebaseConfigured
@@ -35,7 +36,7 @@ class MainActivity : ComponentActivity() {
                 var currentUser by remember {
                     mutableStateOf<FirebaseUser?>(if (firebaseReady) Firebase.auth.currentUser else null)
                 }
-                var demoMode by remember { mutableStateOf(false) }
+                var demoMode by rememberSaveable { mutableStateOf(false) }
 
                 DisposableEffect(firebaseReady) {
                     if (!firebaseReady) return@DisposableEffect onDispose {}

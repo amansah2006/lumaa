@@ -22,6 +22,7 @@ import com.example.data.UserProfile
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,6 +36,8 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.UUID
 
 class LumaViewModel(
@@ -69,8 +72,8 @@ class LumaViewModel(
             NotificationItem(
                 id = "demo_notif_1",
                 recipientId = currentUserId,
-                actorId = "luma_editorial",
-                actorUsername = "luma.editorial",
+                actorId = "demo_creator_kenji",
+                actorUsername = "kenji.frames",
                 type = "FOLLOW",
                 previewText = "welcomed you to Luma offline preview",
                 seen = false,
@@ -103,8 +106,8 @@ class LumaViewModel(
 
     val allCreators: StateFlow<List<UserProfile>> =
         if (socialRepo == null) {
-            demoProfile.map { listOf(it) }
-                .stateIn(viewModelScope, SharingStarted.Eagerly, listOf(demoProfile.value))
+            demoProfile.map { listOf(it) + EditorialShowcase.curatedCreators }
+                .stateIn(viewModelScope, SharingStarted.Eagerly, listOf(demoProfile.value) + EditorialShowcase.curatedCreators)
         } else {
             socialRepo.observeAllCreators()
                 .catch { error ->
@@ -471,7 +474,21 @@ class LumaViewModel(
             try {
                 if (socialRepo == null) {
                     val profile = currentProfileOrFallback()
-                    val encoded = if (videoUri == null && bitmap != null) {
+                    val persistedVideoUrl = if (videoUri != null && context != null) {
+                        withContext(Dispatchers.IO) {
+                            runCatching {
+                                val dir = File(context.cacheDir, "demo_media").apply { mkdirs() }
+                                val dest = File(dir, "reel_${UUID.randomUUID()}.mp4")
+                                context.contentResolver.openInputStream(videoUri)?.use { input ->
+                                    dest.outputStream().use { output -> input.copyTo(output) }
+                                }
+                                if (dest.exists() && dest.length() > 0L) Uri.fromFile(dest).toString() else null
+                            }.getOrNull()
+                        } ?: videoUri.toString()
+                    } else {
+                        videoUri?.toString()
+                    }
+                    val encoded = if (persistedVideoUrl == null && bitmap != null) {
                         ImageUtils.encodeToBase64(bitmap)
                     } else null
                     val cleanTags = tags.map { it.trim().removePrefix("#").lowercase() }
@@ -483,8 +500,8 @@ class LumaViewModel(
                             authorUsername = profile.username,
                             authorAvatarBase64 = profile.avatarBase64,
                             imageBase64 = encoded,
-                            videoUrl = videoUri?.toString(),
-                            templateKey = if (encoded == null && videoUri == null) templateKey else null,
+                            videoUrl = persistedVideoUrl,
+                            templateKey = if (encoded == null && persistedVideoUrl == null) templateKey else null,
                             caption = caption.trim(),
                             createdAt = Timestamp.now(),
                         )
@@ -497,8 +514,8 @@ class LumaViewModel(
                             authorName = profile.displayName,
                             authorAvatarBase64 = profile.avatarBase64,
                             imageBase64 = encoded,
-                            videoUrl = videoUri?.toString(),
-                            templateKey = if (encoded == null && videoUri == null) templateKey else null,
+                            videoUrl = persistedVideoUrl,
+                            templateKey = if (encoded == null && persistedVideoUrl == null) templateKey else null,
                             filterId = filterId,
                             caption = caption.trim(),
                             location = location.trim().takeIf { it.isNotEmpty() },
@@ -713,17 +730,53 @@ class LumaViewModel(
     }
 
     fun sendMessage(other: UserProfile, text: String) {
-        if (text.isBlank()) return
-        if (socialRepo == null) return
+        val cleanText = text.trim().take(1000)
+        if (cleanText.isEmpty()) return
+        if (socialRepo == null) {
+            val me = currentProfileOrFallback()
+            val msg = ChatMessage(
+                id = "demo_msg_${UUID.randomUUID()}",
+                senderId = currentUserId,
+                participantUids = listOf(currentUserId, other.userId),
+                text = cleanText,
+                likedBy = emptyList(),
+                createdAt = Timestamp.now(),
+            )
+            val updated = demoMessagesByConv.value[other.userId].orEmpty() + msg
+            demoMessagesByConv.value = demoMessagesByConv.value + (other.userId to updated)
+            _activeMessages.value = UiState.Success(updated)
+            val conv = Conversation(
+                id = "demo_conv_${other.userId}",
+                participantUids = listOf(currentUserId, other.userId),
+                participantNames = mapOf(currentUserId to me.displayName, other.userId to other.displayName),
+                participantUsernames = mapOf(currentUserId to me.username, other.userId to other.username),
+                lastMessageText = cleanText.take(500),
+                lastSenderId = currentUserId,
+                createdAt = Timestamp.now(),
+                updatedAt = Timestamp.now(),
+            )
+            demoConversations.value = listOf(conv) + demoConversations.value.filterNot { it.id == conv.id }
+            return
+        }
         viewModelScope.launch {
             profileInitJob.join()
-            socialRepo.sendMessage(currentProfileOrFallback(), other, text)
+            socialRepo.sendMessage(currentProfileOrFallback(), other, cleanText)
                 .onFailure { _events.tryEmit(it.localizedMessage ?: "Message could not be sent.") }
         }
     }
 
     fun toggleMessageHeart(otherUid: String, message: ChatMessage) {
-        if (socialRepo == null) return
+        if (socialRepo == null) {
+            val list = demoMessagesByConv.value[otherUid].orEmpty().map { msg ->
+                if (msg.id == message.id) {
+                    val liked = if (currentUserId in msg.likedBy) msg.likedBy - currentUserId else msg.likedBy + currentUserId
+                    msg.copy(likedBy = liked)
+                } else msg
+            }
+            demoMessagesByConv.value = demoMessagesByConv.value + (otherUid to list)
+            _activeMessages.value = UiState.Success(list)
+            return
+        }
         val convId = socialRepo.conversationIdFor(currentUserId, otherUid)
         viewModelScope.launch {
             socialRepo.toggleMessageLike(convId, message)

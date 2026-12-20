@@ -26,15 +26,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.MailOutline
 import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.outlined.Send
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bookmark
@@ -50,6 +51,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -82,6 +84,7 @@ import com.example.ui.components.ShimmerBox
 import com.example.ui.components.formatCompactCount
 import com.example.ui.components.relativeTimeLabel
 import com.example.ui.theme.LumaRose
+import kotlin.math.abs
 
 @Composable
 fun FeedScreen(
@@ -107,6 +110,7 @@ fun FeedScreen(
     onDeletePost: (Post) -> Unit,
     onOpenCreatorProfile: (String) -> Unit,
     onRemixShowcase: (Post) -> Unit,
+    isScreenActive: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier.fillMaxSize()) {
@@ -157,8 +161,24 @@ fun FeedScreen(
 
         val livePosts = (postsState as? UiState.Success)?.data.orEmpty()
         val displayPosts = remember(livePosts, showcasePosts) { livePosts + showcasePosts }
+        val videoPostIds = remember(displayPosts) {
+            displayPosts.filter { !it.videoUrl.isNullOrBlank() }.map { it.id }.toSet()
+        }
+        val listState = rememberLazyListState()
+        val activeVideoPostId by remember(listState, videoPostIds) {
+            derivedStateOf {
+                if (videoPostIds.isEmpty()) return@derivedStateOf null
+                val info = listState.layoutInfo
+                val center = (info.viewportStartOffset + info.viewportEndOffset) / 2
+                info.visibleItemsInfo
+                    .filter { it.key in videoPostIds }
+                    .minByOrNull { abs((it.offset + it.size / 2) - center) }
+                    ?.key as? String
+            }
+        }
 
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -216,6 +236,7 @@ fun FeedScreen(
                     liked = isLiked,
                     saved = isSaved,
                     likeCount = displayLikeCount,
+                    isVideoPlaying = isScreenActive && activeVideoPostId == post.id,
                     onToggleLike = { onToggleLike(post) },
                     onDoubleTapLike = { onDoubleTapLike(post) },
                     onOpenComments = { onOpenComments(post) },
@@ -333,6 +354,7 @@ fun PostFeedCard(
     onDelete: () -> Unit,
     onOpenCreator: () -> Unit,
     onRemix: () -> Unit,
+    isVideoPlaying: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -487,7 +509,7 @@ fun PostFeedCard(
             if (!post.videoUrl.isNullOrBlank()) {
                 com.example.ui.components.LumaVideoPlayer(
                     videoUri = post.videoUrl,
-                    isPlaying = true,
+                    isPlaying = isVideoPlaying,
                     isMuted = videoMuted,
                     modifier = Modifier.fillMaxSize()
                 )
@@ -544,7 +566,7 @@ fun PostFeedCard(
                 modifier = Modifier.testTag("share_button_${post.id}")
             ) {
                 Icon(
-                    imageVector = Icons.Outlined.Send,
+                    imageVector = Icons.AutoMirrored.Outlined.Send,
                     contentDescription = "Share post",
                     tint = MaterialTheme.colorScheme.onBackground,
                 )

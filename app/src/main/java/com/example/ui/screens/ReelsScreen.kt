@@ -28,12 +28,12 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material.icons.outlined.Send
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.MusicNote
@@ -87,6 +87,7 @@ fun ReelsScreen(
     onToggleFollow: (String) -> Unit,
     onCreateReel: () -> Unit,
     onOpenCreator: (String) -> Unit,
+    isScreenActive: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val pagerState = rememberPagerState(pageCount = { reels.size.coerceAtLeast(1) })
@@ -100,6 +101,7 @@ fun ReelsScreen(
         if (reels.isNotEmpty()) {
             VerticalPager(
                 state = pagerState,
+                beyondViewportPageCount = 0,
                 modifier = Modifier.fillMaxSize()
             ) { page ->
                 val reel = reels[page]
@@ -111,7 +113,7 @@ fun ReelsScreen(
                 ReelPageItem(
                     reel = reel,
                     currentUserId = currentUserId,
-                    isActive = pagerState.settledPage == page,
+                    isActive = isScreenActive && pagerState.settledPage == page,
                     isMuted = isMuted,
                     isLiked = isLiked,
                     isSaved = isSaved,
@@ -409,11 +411,11 @@ private fun ReelPageItem(
                         type = "text/plain"
                         putExtra(Intent.EXTRA_TEXT, "Watch @${reel.authorUsername}'s reel on Luma: ${reel.caption}")
                     }
-                    context.startActivity(Intent.createChooser(shareIntent, "Share reel"))
+                    runCatching { context.startActivity(Intent.createChooser(shareIntent, "Share reel")) }
                 }
             ) {
                 Icon(
-                    imageVector = Icons.Outlined.Send,
+                    imageVector = Icons.AutoMirrored.Outlined.Send,
                     contentDescription = "Share reel",
                     tint = Color.White,
                     modifier = Modifier.size(26.dp)

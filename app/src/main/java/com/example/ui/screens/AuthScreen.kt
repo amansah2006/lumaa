@@ -29,8 +29,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Login
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -39,6 +39,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -323,7 +324,7 @@ fun AuthScreen(
                             Text("Signing in...", fontWeight = FontWeight.SemiBold)
                         } else {
                             Icon(
-                                imageVector = Icons.Rounded.Login,
+                                imageVector = Icons.AutoMirrored.Rounded.Login,
                                 contentDescription = null,
                                 modifier = Modifier.size(20.dp)
                             )
@@ -340,6 +341,12 @@ fun AuthScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (errorMessage != null) {
+                        Spacer(Modifier.height(6.dp))
+                        TextButton(onClick = onEnterDemoMode) {
+                            Text("Preview Offline Demo instead")
+                        }
+                    }
                 } else {
                     Surface(
                         shape = RoundedCornerShape(14.dp),

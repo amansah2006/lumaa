@@ -51,6 +51,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.data.Story
 import com.example.ui.components.LumaAvatar
 import com.example.ui.components.LumaMediaImage
+import com.example.ui.components.LumaVideoPlayer
 import com.example.ui.components.relativeTimeLabel
 import com.example.ui.theme.LumaRose
 
@@ -118,14 +119,23 @@ fun StoryViewerDialog(
                     )
                 }
         ) {
-            LumaMediaImage(
-                imageBase64 = story.imageBase64,
-                imageUrl = story.imageUrl,
-                templateKey = story.templateKey,
-                contentDescription = story.caption.ifBlank { "${story.authorUsername}'s story" },
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
+            if (!story.videoUrl.isNullOrBlank()) {
+                LumaVideoPlayer(
+                    videoUri = story.videoUrl,
+                    isPlaying = !isPaused,
+                    isMuted = false,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                LumaMediaImage(
+                    imageBase64 = story.imageBase64,
+                    imageUrl = story.imageUrl,
+                    templateKey = story.templateKey,
+                    contentDescription = story.caption.ifBlank { "${story.authorUsername}'s story" },
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
 
             // Top & bottom legibility scrims
             Box(

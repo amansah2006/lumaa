@@ -64,6 +64,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -114,25 +115,27 @@ fun CreatePostScreen(
         audioLabel: String?,
     ) -> Unit,
     onClose: () -> Unit,
+    onNotify: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var mode by remember(initialMode) { mutableStateOf(initialMode) }
+    var mode by rememberSaveable(initialMode) { mutableStateOf(initialMode) }
     var selectedBitmap by remember { mutableStateOf<Bitmap?>(null) }
-    var selectedVideoUri by remember { mutableStateOf<Uri?>(null) }
+    var selectedVideoUriString by rememberSaveable { mutableStateOf<String?>(null) }
+    val selectedVideoUri = selectedVideoUriString?.let(Uri::parse)
     var previewMuted by remember { mutableStateOf(false) }
-    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
-    var selectedTemplateKey by remember(initialTemplateKey) { mutableStateOf(initialTemplateKey) }
+    var pendingCameraUriString by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedTemplateKey by rememberSaveable(initialTemplateKey) { mutableStateOf(initialTemplateKey) }
     var selectedFilter by remember { mutableStateOf(MediaFilter.ORIGINAL) }
     var filterIntensity by remember { mutableFloatStateOf(0.85f) }
-    var caption by remember { mutableStateOf("") }
-    var location by remember { mutableStateOf("") }
-    var selectedCategory by remember { mutableStateOf("Minimal") }
-    var selectedMood by remember { mutableStateOf("Minimal") }
+    var caption by rememberSaveable { mutableStateOf("") }
+    var location by rememberSaveable { mutableStateOf("") }
+    var selectedCategory by rememberSaveable { mutableStateOf("Minimal") }
+    var selectedMood by rememberSaveable { mutableStateOf("Minimal") }
     var selectedTags by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var audioLabel by remember { mutableStateOf("Original Ambient Audio · Luma") }
+    var audioLabel by rememberSaveable { mutableStateOf("Original Ambient Audio · Luma") }
     var loadingImage by remember { mutableStateOf(false) }
 
     LaunchedEffect(initialTemplateKey) {
@@ -153,7 +156,7 @@ fun CreatePostScreen(
             scope.launch {
                 val mime = context.contentResolver.getType(uri).orEmpty()
                 if (mime.startsWith("video/")) {
-                    selectedVideoUri = uri
+                    selectedVideoUriString = uri.toString()
                     selectedTemplateKey = null
                     selectedBitmap = withContext(Dispatchers.IO) {
                         runCatching {
@@ -161,13 +164,14 @@ fun CreatePostScreen(
                             try {
                                 retriever.setDataSource(context, uri)
                                 retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                                    ?: retriever.getFrameAtTime(-1L)
                             } finally {
-                                retriever.release()
+                                runCatching { retriever.release() }
                             }
                         }.getOrNull()
                     }
                 } else {
-                    selectedVideoUri = null
+                    selectedVideoUriString = null
                     selectedBitmap = ImageUtils.decodeResizedBitmap(context, uri, maxEdgePx = 920)
                     selectedTemplateKey = null
                 }
@@ -179,14 +183,18 @@ fun CreatePostScreen(
     val cameraLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
     ) { success: Boolean ->
-        val capturedUri = pendingCameraUri
+        val capturedUri = pendingCameraUriString?.let(Uri::parse)
+        pendingCameraUriString = null
         if (success && capturedUri != null) {
             loadingImage = true
             onResetAiCaptions()
             scope.launch {
-                selectedVideoUri = null
+                selectedVideoUriString = null
                 selectedTemplateKey = null
                 selectedBitmap = ImageUtils.decodeResizedBitmap(context, capturedUri, maxEdgePx = 920)
+                if (selectedBitmap == null) {
+                    onNotify("Couldn't load captured photo.")
+                }
                 loadingImage = false
             }
         }
@@ -197,8 +205,11 @@ fun CreatePostScreen(
             val cameraDir = File(context.cacheDir, "camera").apply { mkdirs() }
             val photoFile = File(cameraDir, "luma_${System.currentTimeMillis()}.jpg")
             val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", photoFile)
-            pendingCameraUri = uri
+            pendingCameraUriString = uri.toString()
             cameraLauncher.launch(uri)
+        }.onFailure {
+            pendingCameraUriString = null
+            onNotify("Camera is unavailable on this device.")
         }
     }
 
@@ -208,7 +219,11 @@ fun CreatePostScreen(
         } else {
             ActivityResultContracts.PickVisualMedia.ImageOnly
         }
-        mediaPicker.launch(PickVisualMediaRequest(mediaType))
+        runCatching {
+            mediaPicker.launch(PickVisualMediaRequest(mediaType))
+        }.onFailure {
+            onNotify("Media picker is unavailable on this device.")
+        }
     }
 
     val hasMedia = selectedBitmap != null || selectedVideoUri != null || selectedTemplateKey != null
@@ -329,7 +344,7 @@ fun CreatePostScreen(
                             .clickable {
                                 mode = key
                                 if (key != "REEL" && selectedVideoUri != null) {
-                                    selectedVideoUri = null
+                                    selectedVideoUriString = null
                                     selectedBitmap = null
                                 }
                             }
@@ -476,7 +491,7 @@ fun CreatePostScreen(
                                 )
                                 .clickable {
                                     scope.launch {
-                                        selectedVideoUri = null
+                                        selectedVideoUriString = null
                                         selectedTemplateKey = tplKey
                                         selectedCategory = cat
                                         selectedBitmap = ImageUtils.decodeDrawableBitmap(context, res)

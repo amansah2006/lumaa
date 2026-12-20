@@ -41,6 +41,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -180,7 +181,8 @@ fun LumaApp(
         (notificationsState as? UiState.Success)?.data?.count { !it.seen } ?: 0
     }
 
-    var currentTab by remember { mutableStateOf(LumaTab.HOME) }
+    var currentTabName by rememberSaveable { mutableStateOf(LumaTab.HOME.name) }
+    val currentTab = LumaTab.entries.firstOrNull { it.name == currentTabName } ?: LumaTab.HOME
     val overlayStack = remember { mutableStateListOf<LumaOverlay>() }
     val overlay = overlayStack.lastOrNull() ?: LumaOverlay.None
     var commentsTarget by remember { mutableStateOf<Post?>(null) }
@@ -199,7 +201,7 @@ fun LumaApp(
     fun openCreator(uid: String) {
         if (uid == currentUserId) {
             overlayStack.clear()
-            currentTab = LumaTab.PROFILE
+            currentTabName = LumaTab.PROFILE.name
         } else {
             vm.openCreatorProfile(uid)
             pushOverlay(LumaOverlay.CreatorProfile(uid))
@@ -225,6 +227,7 @@ fun LumaApp(
         val isExpanded = maxWidth >= 600.dp
         val isDarkReelsSurface = overlay == LumaOverlay.None && currentTab == LumaTab.REELS
         val showChrome = overlay == LumaOverlay.None
+        val isPlaybackActive = overlay == LumaOverlay.None && storyViewerIndex == null && commentsTarget == null
 
         Scaffold(
             contentWindowInsets = WindowInsets.safeDrawing,
@@ -250,7 +253,7 @@ fun LumaApp(
                                     if (tab == LumaTab.CREATE) {
                                         pushOverlay(LumaOverlay.Create(mode = "POST"))
                                     } else {
-                                        currentTab = tab
+                                        currentTabName = tab.name
                                     }
                                 },
                                 icon = {
@@ -290,7 +293,7 @@ fun LumaApp(
                                     if (tab == LumaTab.CREATE) {
                                         pushOverlay(LumaOverlay.Create(mode = "POST"))
                                     } else {
-                                        currentTab = tab
+                                        currentTabName = tab.name
                                     }
                                 },
                                 icon = {
@@ -331,13 +334,14 @@ fun LumaApp(
                                     audioLabel = audio,
                                 ) {
                                     overlayStack.clear()
-                                    currentTab = if (mode == "REEL") LumaTab.REELS else LumaTab.HOME
+                                    currentTabName = if (mode == "REEL") LumaTab.REELS.name else LumaTab.HOME.name
                                 }
                             },
                             onClose = {
                                 vm.resetAiCaptions()
                                 popOverlay()
-                            }
+                            },
+                            onNotify = vm::notify,
                         )
 
                         is LumaOverlay.Notifications -> NotificationsScreen(
@@ -447,7 +451,8 @@ fun LumaApp(
                                 onOpenCreatorProfile = { uid -> openCreator(uid) },
                                 onRemixShowcase = { post ->
                                     pushOverlay(LumaOverlay.Create(mode = "POST", templateKey = post.templateKey))
-                                }
+                                },
+                                isScreenActive = isPlaybackActive,
                             )
 
                             LumaTab.EXPLORE -> ExploreScreen(
@@ -476,7 +481,8 @@ fun LumaApp(
                                 onToggleSave = vm::toggleSave,
                                 onToggleFollow = vm::toggleFollow,
                                 onCreateReel = { pushOverlay(LumaOverlay.Create(mode = "REEL")) },
-                                onOpenCreator = { uid -> openCreator(uid) }
+                                onOpenCreator = { uid -> openCreator(uid) },
+                                isScreenActive = isPlaybackActive,
                             )
 
                             LumaTab.PROFILE -> ProfileScreen(

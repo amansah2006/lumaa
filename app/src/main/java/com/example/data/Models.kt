@@ -270,4 +270,37 @@ object EditorialShowcase {
             caption = "Chasing pastel horizons",
         ),
     )
+
+    val curatedCreators: List<UserProfile> = listOf(
+        UserProfile(
+            id = "demo_creator_kenji",
+            userId = "demo_creator_kenji",
+            displayName = "Kenji Sato",
+            username = "kenji.frames",
+            bio = "Blue hour street frames across Tokyo.",
+            followersCount = 1240L,
+            followingCount = 180L,
+            postsCount = 24L,
+        ),
+        UserProfile(
+            id = "demo_creator_clara",
+            userId = "demo_creator_clara",
+            displayName = "Clara Moreau",
+            username = "clara.atelier",
+            bio = "Morning ceramics, cafe rituals, and soft daylight.",
+            followersCount = 890L,
+            followingCount = 210L,
+            postsCount = 19L,
+        ),
+        UserProfile(
+            id = "demo_creator_maya",
+            userId = "demo_creator_maya",
+            displayName = "Maya Lin",
+            username = "maya.roams",
+            bio = "Coastal horizons & analog travel reels.",
+            followersCount = 3150L,
+            followingCount = 320L,
+            postsCount = 41L,
+        ),
+    )
 }
