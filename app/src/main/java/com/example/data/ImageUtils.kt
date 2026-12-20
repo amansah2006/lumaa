@@ -6,7 +6,9 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
+import android.graphics.Matrix
 import android.graphics.Paint
+import android.media.ExifInterface
 import android.net.Uri
 import android.util.Base64
 import android.util.LruCache
@@ -20,7 +22,10 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 object ImageUtils {
-    private val bitmapCache = object : LruCache<Int, ImageBitmap>(40) {}
+    private val bitmapCache = object : LruCache<String, ImageBitmap>(40) {}
+
+    private fun cacheKey(base64: String): String =
+        "${base64.length}_${base64.hashCode()}_${base64.take(24)}_${base64.takeLast(24)}"
 
     fun colorMatrixValues(filter: MediaFilter, intensity: Float = 1f): FloatArray {
         val t = intensity.coerceIn(0f, 1f)
@@ -96,6 +101,13 @@ object ImageUtils {
         maxEdgePx: Int = 900,
     ): Bitmap? = withContext(Dispatchers.IO) {
         try {
+            val orientation = context.contentResolver.openInputStream(uri)?.use { stream ->
+                ExifInterface(stream).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL
+                )
+            } ?: ExifInterface.ORIENTATION_NORMAL
+
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             context.contentResolver.openInputStream(uri)?.use { stream ->
                 BitmapFactory.decodeStream(stream, null, bounds)
@@ -113,10 +125,35 @@ object ImageUtils {
                 BitmapFactory.decodeStream(stream, null, options)
             } ?: return@withContext null
 
-            scaleDown(decoded, maxEdgePx)
+            val oriented = applyExifOrientation(decoded, orientation)
+            if (oriented !== decoded) decoded.recycle()
+            val scaled = scaleDown(oriented, maxEdgePx)
+            if (scaled !== oriented) oriented.recycle()
+            scaled
         } catch (_: Exception) {
             null
         }
+    }
+
+    private fun applyExifOrientation(bitmap: Bitmap, orientation: Int): Bitmap {
+        val matrix = Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> {
+                matrix.postRotate(90f)
+                matrix.postScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_TRANSVERSE -> {
+                matrix.postRotate(270f)
+                matrix.postScale(-1f, 1f)
+            }
+            else -> return bitmap
+        }
+        return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
     }
 
     suspend fun decodeDrawableBitmap(
@@ -126,7 +163,9 @@ object ImageUtils {
     ): Bitmap? = withContext(Dispatchers.IO) {
         try {
             val decoded = BitmapFactory.decodeResource(context.resources, resId) ?: return@withContext null
-            scaleDown(decoded, maxEdgePx)
+            val scaled = scaleDown(decoded, maxEdgePx)
+            if (scaled !== decoded) decoded.recycle()
+            scaled
         } catch (_: Exception) {
             null
         }
@@ -154,9 +193,12 @@ object ImageUtils {
             encoded = compress(current, quality)
         }
         if (encoded.length > maxBase64Chars) {
-            current = scaleDown(current, 600)
+            val smaller = scaleDown(current, 600)
+            if (smaller !== current && current !== bitmap) current.recycle()
+            current = smaller
             encoded = compress(current, 52)
         }
+        if (current !== bitmap) current.recycle()
         encoded
     }
 
@@ -166,9 +208,22 @@ object ImageUtils {
         return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
     }
 
+    fun getCachedBase64Image(base64: String?): ImageBitmap? {
+        if (base64.isNullOrBlank()) return null
+        return bitmapCache.get(cacheKey(base64))
+    }
+
+    suspend fun decodeBase64ImageAsync(base64: String?): ImageBitmap? {
+        if (base64.isNullOrBlank()) return null
+        getCachedBase64Image(base64)?.let { return it }
+        return withContext(Dispatchers.Default) {
+            decodeBase64Image(base64)
+        }
+    }
+
     fun decodeBase64Image(base64: String?): ImageBitmap? {
         if (base64.isNullOrBlank()) return null
-        val key = base64.hashCode()
+        val key = cacheKey(base64)
         bitmapCache.get(key)?.let { return it }
         return try {
             val bytes = Base64.decode(base64, Base64.DEFAULT)

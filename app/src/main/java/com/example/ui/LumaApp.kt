@@ -37,6 +37,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -117,6 +118,7 @@ fun LumaApp(
 
     val profileState by vm.currentUserProfile.collectAsStateWithLifecycle()
     val allCreators by vm.allCreators.collectAsStateWithLifecycle()
+    val inspectedCreator by vm.inspectedCreator.collectAsStateWithLifecycle()
     val postsState by vm.postsState.collectAsStateWithLifecycle()
     val storiesState by vm.storiesState.collectAsStateWithLifecycle()
     val likedPostIds by vm.likedPostIds.collectAsStateWithLifecycle()
@@ -137,8 +139,10 @@ fun LumaApp(
     val allPosts = remember(livePosts) { livePosts + EditorialShowcase.curatedPosts }
     val reels = remember(allPosts) {
         val explicit = allPosts.filter { it.mediaType == "REEL" }
-        explicit.ifEmpty { EditorialShowcase.curatedPosts.filter { it.mediaType == "REEL" } } +
-            allPosts.filter { it.mediaType != "REEL" }.take(2)
+        if (explicit.size >= 2) explicit
+        else (explicit + allPosts.filter { it.mediaType != "REEL" })
+            .distinctBy { it.id }
+            .take(2.coerceAtLeast(explicit.size))
     }
     val liveStories = (storiesState as? UiState.Success)?.data.orEmpty()
     val allStories = remember(liveStories) { liveStories + EditorialShowcase.curatedStories }
@@ -147,9 +151,30 @@ fun LumaApp(
     }
 
     var currentTab by remember { mutableStateOf(LumaTab.HOME) }
-    var overlay by remember { mutableStateOf<LumaOverlay>(LumaOverlay.None) }
+    val overlayStack = remember { mutableStateListOf<LumaOverlay>() }
+    val overlay = overlayStack.lastOrNull() ?: LumaOverlay.None
     var commentsTarget by remember { mutableStateOf<Post?>(null) }
     var storyViewerIndex by remember { mutableStateOf<Int?>(null) }
+
+    fun pushOverlay(next: LumaOverlay) {
+        overlayStack.add(next)
+    }
+
+    fun popOverlay() {
+        if (overlayStack.isNotEmpty()) {
+            overlayStack.removeAt(overlayStack.lastIndex)
+        }
+    }
+
+    fun openCreator(uid: String) {
+        if (uid == currentUserId) {
+            overlayStack.clear()
+            currentTab = LumaTab.PROFILE
+        } else {
+            vm.openCreatorProfile(uid)
+            pushOverlay(LumaOverlay.CreatorProfile(uid))
+        }
+    }
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(vm) {
@@ -159,11 +184,11 @@ fun LumaApp(
     }
 
     // Back handling for secondary overlays
-    BackHandler(enabled = overlay != LumaOverlay.None) {
-        overlay = when (overlay) {
-            is LumaOverlay.ChatThread -> LumaOverlay.MessagesInbox
-            else -> LumaOverlay.None
+    BackHandler(enabled = overlayStack.isNotEmpty()) {
+        if (overlay is LumaOverlay.Create) {
+            vm.resetAiCaptions()
         }
+        popOverlay()
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -193,7 +218,7 @@ fun LumaApp(
                                 selected = selected,
                                 onClick = {
                                     if (tab == LumaTab.CREATE) {
-                                        overlay = LumaOverlay.Create(mode = "POST")
+                                        pushOverlay(LumaOverlay.Create(mode = "POST"))
                                     } else {
                                         currentTab = tab
                                     }
@@ -233,7 +258,7 @@ fun LumaApp(
                                 selected = selected,
                                 onClick = {
                                     if (tab == LumaTab.CREATE) {
-                                        overlay = LumaOverlay.Create(mode = "POST")
+                                        pushOverlay(LumaOverlay.Create(mode = "POST"))
                                     } else {
                                         currentTab = tab
                                     }
@@ -263,21 +288,21 @@ fun LumaApp(
                             onResetAiCaptions = vm::resetAiCaptions,
                             onPublish = { bmp, tpl, filterId, cap, loc, tags, cat, mode, audio ->
                                 vm.publishMedia(bmp, tpl, filterId, cap, loc, tags, cat, mode, audio) {
-                                    overlay = LumaOverlay.None
+                                    overlayStack.clear()
                                     currentTab = if (mode == "REEL") LumaTab.REELS else LumaTab.HOME
                                 }
                             },
                             onClose = {
                                 vm.resetAiCaptions()
-                                overlay = LumaOverlay.None
+                                popOverlay()
                             }
                         )
 
                         is LumaOverlay.Notifications -> NotificationsScreen(
                             notificationsState = notificationsState,
                             onMarkAllRead = vm::markAllNotificationsRead,
-                            onOpenCreator = { uid -> overlay = LumaOverlay.CreatorProfile(uid) },
-                            onBack = { overlay = LumaOverlay.None }
+                            onOpenCreator = { uid -> openCreator(uid) },
+                            onBack = { popOverlay() }
                         )
 
                         is LumaOverlay.MessagesInbox -> MessagesInboxScreen(
@@ -286,9 +311,9 @@ fun LumaApp(
                             allCreators = allCreators,
                             onOpenChat = { user ->
                                 vm.openConversation(user.userId)
-                                overlay = LumaOverlay.ChatThread(user)
+                                pushOverlay(LumaOverlay.ChatThread(user))
                             },
-                            onBack = { overlay = LumaOverlay.None }
+                            onBack = { popOverlay() }
                         )
 
                         is LumaOverlay.ChatThread -> ChatThreadScreen(
@@ -297,7 +322,7 @@ fun LumaApp(
                             messagesState = activeMessages,
                             onSendMessage = { text -> vm.sendMessage(active.other, text) },
                             onToggleHeart = { msg -> vm.toggleMessageHeart(active.other.userId, msg) },
-                            onBack = { overlay = LumaOverlay.MessagesInbox }
+                            onBack = { popOverlay() }
                         )
 
                         is LumaOverlay.PostDetail -> {
@@ -311,7 +336,7 @@ fun LumaApp(
                                 liked = liked,
                                 saved = saved,
                                 likeCount = count,
-                                onBack = { overlay = LumaOverlay.None },
+                                onBack = { popOverlay() },
                                 onToggleLike = { vm.toggleLike(liveMatch) },
                                 onDoubleTapLike = { vm.triggerDoubleTapLike(liveMatch) },
                                 onOpenComments = {
@@ -320,13 +345,14 @@ fun LumaApp(
                                 },
                                 onToggleSave = { vm.toggleSave(liveMatch) },
                                 onDelete = { vm.deletePost(liveMatch) },
-                                onOpenCreator = { overlay = LumaOverlay.CreatorProfile(liveMatch.authorId) },
-                                onRemix = { overlay = LumaOverlay.Create(mode = "POST", templateKey = liveMatch.templateKey) }
+                                onOpenCreator = { openCreator(liveMatch.authorId) },
+                                onRemix = { pushOverlay(LumaOverlay.Create(mode = "POST", templateKey = liveMatch.templateKey)) }
                             )
                         }
 
                         is LumaOverlay.CreatorProfile -> {
-                            val target = allCreators.firstOrNull { it.userId == active.userId }
+                            val target = inspectedCreator?.takeIf { it.userId == active.userId }
+                                ?: allCreators.firstOrNull { it.userId == active.userId }
                                 ?: UserProfile(id = active.userId, userId = active.userId, displayName = "Luma Creator", username = "luma")
                             ProfileScreen(
                                 profile = target,
@@ -338,15 +364,15 @@ fun LumaApp(
                                 onToggleFollow = { vm.toggleFollow(target.userId) },
                                 onMessageUser = {
                                     vm.openConversation(target.userId)
-                                    overlay = LumaOverlay.ChatThread(target)
+                                    pushOverlay(LumaOverlay.ChatThread(target))
                                 },
-                                onSelectPost = { overlay = LumaOverlay.PostDetail(it) },
+                                onSelectPost = { pushOverlay(LumaOverlay.PostDetail(it)) },
                                 onEditProfile = vm::updateProfile,
-                                onCreateFirstPost = { overlay = LumaOverlay.Create() },
+                                onCreateFirstPost = { pushOverlay(LumaOverlay.Create()) },
                                 onSignOut = {
                                     performSignOut(credentialManager, scope, onSignedOut)
                                 },
-                                onBack = { overlay = LumaOverlay.None }
+                                onBack = { popOverlay() }
                             )
                         }
 
@@ -363,10 +389,10 @@ fun LumaApp(
                                 showcaseSavedIds = showcaseSavedIds,
                                 viewedShowcaseStoryIds = viewedShowcaseStories,
                                 unreadNotificationsCount = unreadNotifs,
-                                onOpenNotifications = { overlay = LumaOverlay.Notifications },
-                                onOpenMessages = { overlay = LumaOverlay.MessagesInbox },
+                                onOpenNotifications = { pushOverlay(LumaOverlay.Notifications) },
+                                onOpenMessages = { pushOverlay(LumaOverlay.MessagesInbox) },
                                 onOpenStory = { idx -> storyViewerIndex = idx },
-                                onCreateStory = { overlay = LumaOverlay.Create(mode = "STORY") },
+                                onCreateStory = { pushOverlay(LumaOverlay.Create(mode = "STORY")) },
                                 onToggleLike = vm::toggleLike,
                                 onDoubleTapLike = vm::triggerDoubleTapLike,
                                 onOpenComments = { post ->
@@ -375,23 +401,17 @@ fun LumaApp(
                                 },
                                 onToggleSave = vm::toggleSave,
                                 onDeletePost = vm::deletePost,
-                                onOpenCreatorProfile = { uid ->
-                                    if (uid == currentUserId) currentTab = LumaTab.PROFILE
-                                    else overlay = LumaOverlay.CreatorProfile(uid)
-                                },
+                                onOpenCreatorProfile = { uid -> openCreator(uid) },
                                 onRemixShowcase = { post ->
-                                    overlay = LumaOverlay.Create(mode = "POST", templateKey = post.templateKey)
+                                    pushOverlay(LumaOverlay.Create(mode = "POST", templateKey = post.templateKey))
                                 }
                             )
 
                             LumaTab.EXPLORE -> ExploreScreen(
                                 allPosts = allPosts,
                                 allCreators = allCreators,
-                                onSelectPost = { overlay = LumaOverlay.PostDetail(it) },
-                                onOpenCreator = { uid ->
-                                    if (uid == currentUserId) currentTab = LumaTab.PROFILE
-                                    else overlay = LumaOverlay.CreatorProfile(uid)
-                                }
+                                onSelectPost = { pushOverlay(LumaOverlay.PostDetail(it)) },
+                                onOpenCreator = { uid -> openCreator(uid) }
                             )
 
                             LumaTab.CREATE -> Unit // Handled as overlay
@@ -412,11 +432,8 @@ fun LumaApp(
                                 },
                                 onToggleSave = vm::toggleSave,
                                 onToggleFollow = vm::toggleFollow,
-                                onCreateReel = { overlay = LumaOverlay.Create(mode = "REEL") },
-                                onOpenCreator = { uid ->
-                                    if (uid == currentUserId) currentTab = LumaTab.PROFILE
-                                    else overlay = LumaOverlay.CreatorProfile(uid)
-                                }
+                                onCreateReel = { pushOverlay(LumaOverlay.Create(mode = "REEL")) },
+                                onOpenCreator = { uid -> openCreator(uid) }
                             )
 
                             LumaTab.PROFILE -> ProfileScreen(
@@ -433,12 +450,13 @@ fun LumaApp(
                                 showcaseSavedIds = showcaseSavedIds,
                                 onToggleFollow = {},
                                 onMessageUser = {},
-                                onSelectPost = { overlay = LumaOverlay.PostDetail(it) },
+                                onSelectPost = { pushOverlay(LumaOverlay.PostDetail(it)) },
                                 onEditProfile = vm::updateProfile,
-                                onCreateFirstPost = { overlay = LumaOverlay.Create() },
+                                onCreateFirstPost = { pushOverlay(LumaOverlay.Create()) },
                                 onSignOut = {
                                     performSignOut(credentialManager, scope, onSignedOut)
-                                }
+                                },
+                                onBack = null
                             )
                         }
                     }
@@ -448,12 +466,13 @@ fun LumaApp(
     }
 
     commentsTarget?.let { target ->
+        val liveTarget = allPosts.firstOrNull { it.id == target.id } ?: target
         CommentsBottomSheet(
-            post = target,
+            post = liveTarget,
             currentUserId = currentUserId,
             commentsState = activeComments,
-            onAddComment = { text -> vm.addComment(target, text) },
-            onDeleteComment = { comment -> vm.deleteComment(target, comment) },
+            onAddComment = { text -> vm.addComment(liveTarget, text) },
+            onDeleteComment = { comment -> vm.deleteComment(liveTarget, comment) },
             onDismiss = { commentsTarget = null }
         )
     }

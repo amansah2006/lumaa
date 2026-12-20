@@ -579,6 +579,24 @@ fun PostFeedCard(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            val extraTags = remember(post.tags, post.caption) {
+                val captionLower = post.caption.lowercase()
+                post.tags
+                    .map { it.trim().removePrefix("#").lowercase() }
+                    .filter { it.isNotEmpty() && "#$it" !in captionLower }
+                    .distinct()
+            }
+            if (extraTags.isNotEmpty()) {
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = extraTags.joinToString(" ") { "#$it" },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.secondary,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             if (post.commentsCount > 0L) {
                 Spacer(Modifier.height(4.dp))
                 Text(

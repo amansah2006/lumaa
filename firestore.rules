@@ -130,6 +130,8 @@ service cloud.firestore {
     function isValidConversation(data) {
       return data.participantUids is list && data.participantUids.size() == 2 &&
         data.participantUids[0] is string && data.participantUids[1] is string &&
+        isValidId(data.participantUids[0]) && isValidId(data.participantUids[1]) &&
+        data.participantUids[0] != data.participantUids[1] &&
         data.participantNames is map && data.participantNames.size() <= 2 &&
         data.participantUsernames is map && data.participantUsernames.size() <= 2 &&
         data.lastMessageText is string && data.lastMessageText.size() <= 500 &&
@@ -142,6 +144,8 @@ service cloud.firestore {
       return data.senderId is string && isValidId(data.senderId) &&
         data.participantUids is list && data.participantUids.size() == 2 &&
         data.participantUids[0] is string && data.participantUids[1] is string &&
+        isValidId(data.participantUids[0]) && isValidId(data.participantUids[1]) &&
+        data.participantUids[0] != data.participantUids[1] &&
         data.text is string && data.text.size() >= 1 && data.text.size() <= 1000 &&
         isValidStringList(data.likedBy, 2) &&
         data.createdAt is timestamp && data.createdAt <= request.time;
@@ -165,11 +169,17 @@ service cloud.firestore {
           incoming().userId == existing().userId &&
           incoming().createdAt == existing().createdAt &&
           incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'username', 'bio', 'avatarBase64', 'avatarUrl', 'postsCount', 'followingCount', 'updatedAt'])) ||
-        // Any signed-in user atomically increments/decrements followersCount when following/unfollowing
-        (incoming().userId == existing().userId &&
+        // Any signed-in user atomically increments/decrements followersCount alongside their own follower record
+        (request.auth.uid != userId &&
+          incoming().userId == existing().userId &&
           incoming().createdAt == existing().createdAt &&
           incoming().diff(existing()).affectedKeys().hasOnly(['followersCount', 'updatedAt']) &&
-          (incoming().followersCount == existing().followersCount + 1 || incoming().followersCount == existing().followersCount - 1))
+          ((incoming().followersCount == existing().followersCount + 1 &&
+            !exists(/databases/$(database)/documents/users/$(userId)/followers/$(request.auth.uid)) &&
+            existsAfter(/databases/$(database)/documents/users/$(userId)/followers/$(request.auth.uid))) ||
+           (incoming().followersCount == existing().followersCount - 1 &&
+            exists(/databases/$(database)/documents/users/$(userId)/followers/$(request.auth.uid)) &&
+            !existsAfter(/databases/$(database)/documents/users/$(userId)/followers/$(request.auth.uid)))))
       );
 
       allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
@@ -220,6 +230,7 @@ service cloud.firestore {
         allow get: if isSignedIn() && isValidId(userId) && isValidId(notifId) && request.auth.uid == userId;
         allow list: if isSignedIn() && request.auth.uid == userId;
         allow create: if isSignedIn() && isValidId(userId) && isValidId(notifId) &&
+          userId != request.auth.uid &&
           incoming().recipientId == userId &&
           incoming().actorId == request.auth.uid &&
           incoming().keys().hasAll(['recipientId', 'actorId', 'actorUsername', 'type', 'previewText', 'seen', 'createdAt']) &&
@@ -254,11 +265,16 @@ service cloud.firestore {
           incoming().authorId == existing().authorId &&
           incoming().createdAt == existing().createdAt &&
           incoming().diff(existing()).affectedKeys().hasOnly(['caption', 'location', 'tags', 'category'])) ||
-        // Like counter increment/decrement action
+        // Like counter increment/decrement atomically paired with caller's like record
         (incoming().authorId == existing().authorId &&
           incoming().createdAt == existing().createdAt &&
           incoming().diff(existing()).affectedKeys().hasOnly(['likesCount']) &&
-          (incoming().likesCount == existing().likesCount + 1 || incoming().likesCount == existing().likesCount - 1)) ||
+          ((incoming().likesCount == existing().likesCount + 1 &&
+            !exists(/databases/$(database)/documents/posts/$(postId)/likes/$(request.auth.uid)) &&
+            existsAfter(/databases/$(database)/documents/posts/$(postId)/likes/$(request.auth.uid))) ||
+           (incoming().likesCount == existing().likesCount - 1 &&
+            exists(/databases/$(database)/documents/posts/$(postId)/likes/$(request.auth.uid)) &&
+            !existsAfter(/databases/$(database)/documents/posts/$(postId)/likes/$(request.auth.uid))))) ||
         // Comment counter increment/decrement action
         (incoming().authorId == existing().authorId &&
           incoming().createdAt == existing().createdAt &&
@@ -307,7 +323,11 @@ service cloud.firestore {
         incoming().authorId == existing().authorId &&
         incoming().createdAt == existing().createdAt &&
         incoming().diff(existing()).affectedKeys().hasOnly(['viewerIds']) &&
-        incoming().viewerIds.size() <= existing().viewerIds.size() + 1;
+        incoming().viewerIds.hasAll(existing().viewerIds) &&
+        (incoming().viewerIds == existing().viewerIds ||
+          (incoming().viewerIds.size() == existing().viewerIds.size() + 1 &&
+           !(request.auth.uid in existing().viewerIds) &&
+           request.auth.uid in incoming().viewerIds));
 
       allow delete: if isSignedIn() && isValidId(storyId) && existing().authorId == request.auth.uid;
     }

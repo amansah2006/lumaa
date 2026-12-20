@@ -161,7 +161,7 @@ class SocialRepository(private val db: FirebaseFirestore) {
         emitAll(
             db.collection("posts")
                 .whereEqualTo("visibility", "PUBLIC")
-                .limit(60)
+                .limit(100)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(Post::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -230,17 +230,36 @@ class SocialRepository(private val db: FirebaseFirestore) {
     }
 
     suspend fun deletePost(post: Post): Result<Unit> {
-        var docPath = "posts/${post.id}"
+        val docPath = "posts/${post.id}"
         return try {
             val uid = requireUserId()
             require(post.authorId == uid) { "You can only delete your own posts." }
-            val batch = db.batch()
-            batch.delete(db.collection("posts").document(post.id))
-            batch.update(
-                db.collection("users").document(uid),
-                mapOf("postsCount" to FieldValue.increment(-1L), "updatedAt" to FieldValue.serverTimestamp())
-            )
-            batch.commit().await()
+            val postRef = db.collection("posts").document(post.id)
+            val meRef = db.collection("users").document(uid)
+            val ownLikeRef = postRef.collection("likes").document(uid)
+            val ownSavedRef = meRef.collection("saved").document(post.id)
+
+            db.runTransaction { tx ->
+                val postSnap = tx.get(postRef)
+                if (!postSnap.exists()) return@runTransaction
+                require(postSnap.getString("authorId") == uid) { "You can only delete your own posts." }
+                val meSnap = tx.get(meRef)
+                tx.delete(postRef)
+                tx.delete(ownLikeRef)
+                tx.delete(ownSavedRef)
+                if (meSnap.exists()) {
+                    val currentPosts = meSnap.getLong("postsCount") ?: 0L
+                    if (currentPosts > 0L) {
+                        tx.update(
+                            meRef,
+                            mapOf(
+                                "postsCount" to (currentPosts - 1L),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                }
+            }.await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -270,34 +289,42 @@ class SocialRepository(private val db: FirebaseFirestore) {
             val uid = requireUserId()
             val postRef = db.collection("posts").document(post.id)
             val likeRef = postRef.collection("likes").document(uid)
-            val batch = db.batch()
-            if (currentlyLiked) {
-                batch.delete(likeRef)
-                if (post.likesCount > 0L) {
-                    batch.update(postRef, "likesCount", FieldValue.increment(-1L))
-                }
-            } else {
-                batch.set(likeRef, mapOf("userId" to uid, "createdAt" to FieldValue.serverTimestamp()))
-                batch.update(postRef, "likesCount", FieldValue.increment(1L))
-                if (post.authorId != uid && !post.isShowcase) {
-                    val notifRef = db.collection("users").document(post.authorId)
-                        .collection("notifications").document()
-                    batch.set(
-                        notifRef,
-                        mapOf(
-                            "recipientId" to post.authorId,
-                            "actorId" to uid,
-                            "actorUsername" to actor.username.ifBlank { "luma" }.take(32),
-                            "type" to "LIKE",
-                            "targetPostId" to post.id,
-                            "previewText" to if (post.mediaType == "REEL") "liked your reel" else "liked your photo",
-                            "seen" to false,
-                            "createdAt" to FieldValue.serverTimestamp(),
+
+            db.runTransaction { tx ->
+                val likeSnap = tx.get(likeRef)
+                val postSnap = tx.get(postRef)
+                if (!postSnap.exists()) throw IllegalStateException("Post no longer exists.")
+                val currentLikes = postSnap.getLong("likesCount") ?: 0L
+
+                if (currentlyLiked) {
+                    if (!likeSnap.exists()) return@runTransaction
+                    tx.delete(likeRef)
+                    if (currentLikes > 0L) {
+                        tx.update(postRef, "likesCount", currentLikes - 1L)
+                    }
+                } else {
+                    if (likeSnap.exists()) return@runTransaction
+                    tx.set(likeRef, mapOf("userId" to uid, "createdAt" to FieldValue.serverTimestamp()))
+                    tx.update(postRef, "likesCount", currentLikes + 1L)
+                    if (post.authorId != uid && !post.isShowcase) {
+                        val notifRef = db.collection("users").document(post.authorId)
+                            .collection("notifications").document()
+                        tx.set(
+                            notifRef,
+                            mapOf(
+                                "recipientId" to post.authorId,
+                                "actorId" to uid,
+                                "actorUsername" to actor.username.ifBlank { "luma" }.take(32),
+                                "type" to "LIKE",
+                                "targetPostId" to post.id,
+                                "previewText" to if (post.mediaType == "REEL") "liked your reel" else "liked your photo",
+                                "seen" to false,
+                                "createdAt" to FieldValue.serverTimestamp(),
+                            )
                         )
-                    )
+                    }
                 }
-            }
-            batch.commit().await()
+            }.await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -408,12 +435,21 @@ class SocialRepository(private val db: FirebaseFirestore) {
             val uid = requireUserId()
             require(comment.authorId == uid) { "You can only delete your own comments." }
             val postRef = db.collection("posts").document(post.id)
-            val batch = db.batch()
-            batch.delete(postRef.collection("comments").document(comment.id))
-            if (post.commentsCount > 0L) {
-                batch.update(postRef, "commentsCount", FieldValue.increment(-1L))
-            }
-            batch.commit().await()
+            val commentRef = postRef.collection("comments").document(comment.id)
+
+            db.runTransaction { tx ->
+                val postSnap = tx.get(postRef)
+                val commentSnap = tx.get(commentRef)
+                if (!commentSnap.exists()) return@runTransaction
+                require(commentSnap.getString("authorId") == uid) { "You can only delete your own comments." }
+                tx.delete(commentRef)
+                if (postSnap.exists()) {
+                    val currentComments = postSnap.getLong("commentsCount") ?: 0L
+                    if (currentComments > 0L) {
+                        tx.update(postRef, "commentsCount", currentComments - 1L)
+                    }
+                }
+            }.await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -444,32 +480,47 @@ class SocialRepository(private val db: FirebaseFirestore) {
             val followingRef = meRef.collection("following").document(targetUid)
             val followerRef = targetRef.collection("followers").document(uid)
 
-            val batch = db.batch()
-            if (currentlyFollowing) {
-                batch.delete(followingRef)
-                batch.delete(followerRef)
-                batch.update(meRef, mapOf("followingCount" to FieldValue.increment(-1L), "updatedAt" to FieldValue.serverTimestamp()))
-                batch.update(targetRef, mapOf("followersCount" to FieldValue.increment(-1L), "updatedAt" to FieldValue.serverTimestamp()))
-            } else {
-                batch.set(followingRef, mapOf("targetUid" to targetUid, "createdAt" to FieldValue.serverTimestamp()))
-                batch.set(followerRef, mapOf("followerUid" to uid, "createdAt" to FieldValue.serverTimestamp()))
-                batch.update(meRef, mapOf("followingCount" to FieldValue.increment(1L), "updatedAt" to FieldValue.serverTimestamp()))
-                batch.update(targetRef, mapOf("followersCount" to FieldValue.increment(1L), "updatedAt" to FieldValue.serverTimestamp()))
-                val notifRef = targetRef.collection("notifications").document()
-                batch.set(
-                    notifRef,
-                    mapOf(
-                        "recipientId" to targetUid,
-                        "actorId" to uid,
-                        "actorUsername" to actor.username.ifBlank { "luma" }.take(32),
-                        "type" to "FOLLOW",
-                        "previewText" to "started following you",
-                        "seen" to false,
-                        "createdAt" to FieldValue.serverTimestamp(),
+            db.runTransaction { tx ->
+                val followingSnap = tx.get(followingRef)
+                val meSnap = tx.get(meRef)
+                val targetSnap = tx.get(targetRef)
+                if (!targetSnap.exists()) throw IllegalStateException("Creator profile not found.")
+                val myFollowing = meSnap.getLong("followingCount") ?: 0L
+                val targetFollowers = targetSnap.getLong("followersCount") ?: 0L
+
+                if (currentlyFollowing) {
+                    if (!followingSnap.exists()) return@runTransaction
+                    tx.delete(followingRef)
+                    tx.delete(followerRef)
+                    if (meSnap.exists() && myFollowing > 0L) {
+                        tx.update(meRef, mapOf("followingCount" to (myFollowing - 1L), "updatedAt" to FieldValue.serverTimestamp()))
+                    }
+                    if (targetFollowers > 0L) {
+                        tx.update(targetRef, mapOf("followersCount" to (targetFollowers - 1L), "updatedAt" to FieldValue.serverTimestamp()))
+                    }
+                } else {
+                    if (followingSnap.exists()) return@runTransaction
+                    tx.set(followingRef, mapOf("targetUid" to targetUid, "createdAt" to FieldValue.serverTimestamp()))
+                    tx.set(followerRef, mapOf("followerUid" to uid, "createdAt" to FieldValue.serverTimestamp()))
+                    if (meSnap.exists()) {
+                        tx.update(meRef, mapOf("followingCount" to (myFollowing + 1L), "updatedAt" to FieldValue.serverTimestamp()))
+                    }
+                    tx.update(targetRef, mapOf("followersCount" to (targetFollowers + 1L), "updatedAt" to FieldValue.serverTimestamp()))
+                    val notifRef = targetRef.collection("notifications").document()
+                    tx.set(
+                        notifRef,
+                        mapOf(
+                            "recipientId" to targetUid,
+                            "actorId" to uid,
+                            "actorUsername" to actor.username.ifBlank { "luma" }.take(32),
+                            "type" to "FOLLOW",
+                            "previewText" to "started following you",
+                            "seen" to false,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                        )
                     )
-                )
-            }
-            batch.commit().await()
+                }
+            }.await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -488,7 +539,12 @@ class SocialRepository(private val db: FirebaseFirestore) {
                 .limit(40)
                 .snapshots()
                 .map { snap ->
+                    val cutoffMs = System.currentTimeMillis() - 86_400_000L
                     snap.toObjects(Story::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .filter { story ->
+                            val ts = story.createdAt?.toDate()?.time
+                            ts == null || ts >= cutoffMs
+                        }
                         .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
                 }
                 .logFirestoreErrors(OperationType.LIST, "stories", uid)
@@ -552,6 +608,7 @@ class SocialRepository(private val db: FirebaseFirestore) {
         val path = "users/$uid/notifications"
         emitAll(
             db.collection("users").document(uid).collection("notifications")
+                .orderBy("createdAt", Query.Direction.DESCENDING)
                 .limit(50)
                 .snapshots()
                 .map { snap ->
@@ -584,7 +641,7 @@ class SocialRepository(private val db: FirebaseFirestore) {
     fun conversationIdFor(uidA: String, uidB: String): String {
         val sorted = listOf(uidA, uidB).sorted()
         val raw = "${sorted[0]}_${sorted[1]}".replace(Regex("[^a-zA-Z0-9_\\-]"), "")
-        return if (raw.length <= 128) raw else "c_${abs(raw.hashCode())}"
+        return if (raw.length <= 128) raw else "c_${abs(raw.hashCode().toLong())}"
     }
 
     fun observeConversations(): Flow<List<Conversation>> = flow {
@@ -624,6 +681,9 @@ class SocialRepository(private val db: FirebaseFirestore) {
         var path = "conversations"
         return try {
             val uid = requireUserId()
+            require(other.userId.isNotBlank() && other.userId != uid) {
+                "Cannot send a direct message to yourself."
+            }
             val cleanText = text.trim().take(1000)
             require(cleanText.isNotEmpty()) { "Message cannot be empty." }
             val convId = conversationIdFor(uid, other.userId)
@@ -672,22 +732,20 @@ class SocialRepository(private val db: FirebaseFirestore) {
                     "createdAt" to FieldValue.serverTimestamp(),
                 )
             )
-            if (other.userId != uid) {
-                val notifRef = db.collection("users").document(other.userId)
-                    .collection("notifications").document()
-                batch.set(
-                    notifRef,
-                    mapOf(
-                        "recipientId" to other.userId,
-                        "actorId" to uid,
-                        "actorUsername" to me.username.ifBlank { "luma" }.take(32),
-                        "type" to "MESSAGE",
-                        "previewText" to "sent a message: ${cleanText.take(100)}",
-                        "seen" to false,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                    )
+            val notifRef = db.collection("users").document(other.userId)
+                .collection("notifications").document()
+            batch.set(
+                notifRef,
+                mapOf(
+                    "recipientId" to other.userId,
+                    "actorId" to uid,
+                    "actorUsername" to me.username.ifBlank { "luma" }.take(32),
+                    "type" to "MESSAGE",
+                    "previewText" to "sent a message: ${cleanText.take(100)}",
+                    "seen" to false,
+                    "createdAt" to FieldValue.serverTimestamp(),
                 )
-            }
+            )
             batch.commit().await()
             Result.success(convId)
         } catch (e: CancellationException) {
@@ -702,15 +760,21 @@ class SocialRepository(private val db: FirebaseFirestore) {
         val path = "conversations/$convId/messages/${message.id}"
         return try {
             val uid = requireUserId()
-            val updated = if (uid in message.likedBy) {
-                message.likedBy - uid
-            } else {
-                (message.likedBy + uid).distinct().take(2)
-            }
-            db.collection("conversations").document(convId)
+            val msgRef = db.collection("conversations").document(convId)
                 .collection("messages").document(message.id)
-                .update("likedBy", updated)
-                .await()
+            db.runTransaction { tx ->
+                val snap = tx.get(msgRef)
+                if (!snap.exists()) return@runTransaction
+                val currentLikedBy = (snap.get("likedBy") as? List<*>)
+                    ?.filterIsInstance<String>()
+                    .orEmpty()
+                val updated = if (uid in currentLikedBy) {
+                    currentLikedBy - uid
+                } else {
+                    (currentLikedBy + uid).distinct().take(2)
+                }
+                tx.update(msgRef, "likedBy", updated)
+            }.await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

@@ -90,13 +90,25 @@ test("User profile creation, update, follower counter increment, and shadow-fiel
     })
   );
 
-  // Bob can increment Alice's followersCount by exactly +1
-  await assertSucceeds(
+  // Bob cannot increment followersCount without a matching follower doc
+  await assertFails(
     bobDb.collection("users").doc(ALICE_UID).update({
       followersCount: 1,
       updatedAt: new Date(Date.now() - 1000),
     })
   );
+
+  // Bob can atomically create follower doc and increment Alice's followersCount by +1
+  const followBatch = bobDb.batch();
+  followBatch.set(
+    bobDb.collection("users").doc(ALICE_UID).collection("followers").doc(BOB_UID),
+    { followerUid: BOB_UID, createdAt: new Date(Date.now() - 1000) }
+  );
+  followBatch.update(bobDb.collection("users").doc(ALICE_UID), {
+    followersCount: 1,
+    updatedAt: new Date(Date.now() - 1000),
+  });
+  await assertSucceeds(followBatch.commit());
 
   // Bob cannot jump followersCount by +5 or modify bio
   await assertFails(
@@ -160,16 +172,19 @@ test("Posts & Reels: create, public query, unfiltered list fail, likes & comment
     })
   );
 
-  // Bob likes Alice's post and increments counter by +1
-  await assertSucceeds(
-    bobDb.collection("posts").doc("post_1").collection("likes").doc(BOB_UID).set({
-      userId: BOB_UID,
-      createdAt: past,
-    })
-  );
-  await assertSucceeds(
+  // Bob cannot increment likesCount without creating a matching like record
+  await assertFails(
     bobDb.collection("posts").doc("post_1").update({ likesCount: 1 })
   );
+
+  // Bob atomically likes Alice's post and increments counter by +1
+  const likeBatch = bobDb.batch();
+  likeBatch.set(
+    bobDb.collection("posts").doc("post_1").collection("likes").doc(BOB_UID),
+    { userId: BOB_UID, createdAt: past }
+  );
+  likeBatch.update(bobDb.collection("posts").doc("post_1"), { likesCount: 1 });
+  await assertSucceeds(likeBatch.commit());
 
   // Bob cannot delete Alice's post or jump likesCount
   await assertFails(bobDb.collection("posts").doc("post_1").delete());
@@ -187,6 +202,31 @@ test("Posts & Reels: create, public query, unfiltered list fail, likes & comment
   );
   await assertSucceeds(
     bobDb.collection("posts").doc("post_1").update({ commentsCount: 1 })
+  );
+});
+
+test("Stories allow appending own viewerId but block wiping existing viewers", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const past = new Date(Date.now() - 5000);
+
+  await assertSucceeds(
+    aliceDb.collection("stories").doc("s_1").set({
+      authorId: ALICE_UID,
+      authorUsername: "alicemercer",
+      templateKey: "editorial_arch",
+      caption: "Morning light",
+      viewerIds: [],
+      visibility: "PUBLIC",
+      createdAt: past,
+    })
+  );
+
+  await assertSucceeds(
+    bobDb.collection("stories").doc("s_1").update({ viewerIds: [BOB_UID] })
+  );
+  await assertFails(
+    bobDb.collection("stories").doc("s_1").update({ viewerIds: [CHARLIE_UID] })
   );
 });
 

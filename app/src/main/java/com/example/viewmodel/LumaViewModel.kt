@@ -124,6 +124,11 @@ class LumaViewModel(
     private val _showcaseViewedStoryIds = MutableStateFlow<Set<String>>(emptySet())
     val showcaseViewedStoryIds: StateFlow<Set<String>> = _showcaseViewedStoryIds.asStateFlow()
 
+    // Inspected creator profile state (avoids 50-user list cap miss)
+    private val _inspectedCreator = MutableStateFlow<UserProfile?>(null)
+    val inspectedCreator: StateFlow<UserProfile?> = _inspectedCreator.asStateFlow()
+    private var creatorJob: Job? = null
+
     // Comments modal state
     private val _activeComments = MutableStateFlow<UiState<List<Comment>>>(UiState.Success(emptyList()))
     val activeComments: StateFlow<UiState<List<Comment>>> = _activeComments.asStateFlow()
@@ -141,11 +146,9 @@ class LumaViewModel(
     private val _isPublishing = MutableStateFlow(false)
     val isPublishing: StateFlow<Boolean> = _isPublishing.asStateFlow()
 
-    init {
-        viewModelScope.launch {
-            socialRepo.ensureUserProfile().onFailure { e ->
-                _events.tryEmit(e.localizedMessage ?: "Could not initialize your profile.")
-            }
+    private val profileInitJob: Job = viewModelScope.launch {
+        socialRepo.ensureUserProfile().onFailure { e ->
+            _events.tryEmit(e.localizedMessage ?: "Could not initialize your profile.")
         }
     }
 
@@ -153,6 +156,22 @@ class LumaViewModel(
         val state = currentUserProfile.value
         return if (state is UiState.Success && state.data != null) state.data
         else UserProfile(id = currentUserId, userId = currentUserId, displayName = "Luma Creator", username = "luma")
+    }
+
+    fun openCreatorProfile(userId: String) {
+        creatorJob?.cancel()
+        val cached = allCreators.value.firstOrNull { it.userId == userId }
+        _inspectedCreator.value = cached
+        if (userId.isBlank() || userId == "luma_editorial") return
+        creatorJob = viewModelScope.launch {
+            socialRepo.observeProfile(userId)
+                .catch { /* keep cached or fallback */ }
+                .collect { profile ->
+                    if (profile != null) {
+                        _inspectedCreator.value = profile
+                    }
+                }
+        }
     }
 
     fun combinedPosts(): List<Post> {
@@ -174,6 +193,7 @@ class LumaViewModel(
         }
         val currentlyLiked = post.id in likedPostIds.value
         viewModelScope.launch {
+            profileInitJob.join()
             socialRepo.toggleLike(post, currentProfileOrFallback(), currentlyLiked)
                 .onFailure { _events.tryEmit(it.localizedMessage ?: "Couldn't update like.") }
         }
@@ -215,6 +235,7 @@ class LumaViewModel(
         if (targetUid == currentUserId || targetUid == "luma_editorial") return
         val currentlyFollowing = targetUid in followingIds.value
         viewModelScope.launch {
+            profileInitJob.join()
             socialRepo.toggleFollow(targetUid, currentProfileOrFallback(), currentlyFollowing)
                 .onSuccess {
                     _events.tryEmit(if (!currentlyFollowing) "Following" else "Unfollowed")
@@ -245,6 +266,7 @@ class LumaViewModel(
         }
         if (text.isBlank()) return
         viewModelScope.launch {
+            profileInitJob.join()
             socialRepo.addComment(post, currentProfileOrFallback(), text)
                 .onFailure { _events.tryEmit(it.localizedMessage ?: "Failed to post comment.") }
         }
@@ -268,6 +290,8 @@ class LumaViewModel(
         }
     }
 
+    private var aiCaptionJob: Job? = null
+
     // --- Publishing ---
     fun publishMedia(
         bitmap: Bitmap?,
@@ -285,6 +309,7 @@ class LumaViewModel(
         viewModelScope.launch {
             _isPublishing.value = true
             try {
+                profileInitJob.join()
                 val profile = currentProfileOrFallback()
                 val encoded = if (bitmap != null) {
                     ImageUtils.encodeToBase64(bitmap)
@@ -326,7 +351,8 @@ class LumaViewModel(
 
     // --- AI Caption Studio ---
     fun generateAiCaptions(bitmap: Bitmap?, mood: String, category: String, locationHint: String) {
-        viewModelScope.launch {
+        aiCaptionJob?.cancel()
+        aiCaptionJob = viewModelScope.launch {
             _aiCaptionState.value = AiCaptionUiState.Loading
             aiCaptionRepo.generateCaptions(bitmap, mood, category, locationHint)
                 .onSuccess { _aiCaptionState.value = AiCaptionUiState.Success(it) }
@@ -339,12 +365,15 @@ class LumaViewModel(
     }
 
     fun resetAiCaptions() {
+        aiCaptionJob?.cancel()
+        aiCaptionJob = null
         _aiCaptionState.value = AiCaptionUiState.Idle
     }
 
     // --- Profile Edit ---
     fun updateProfile(displayName: String, username: String, bio: String, avatarBitmap: Bitmap?, onDone: () -> Unit) {
         viewModelScope.launch {
+            profileInitJob.join()
             val encoded = if (avatarBitmap != null) {
                 ImageUtils.encodeToBase64(avatarBitmap, maxEdgePx = 320, maxBase64Chars = 220_000)
             } else null
@@ -379,6 +408,7 @@ class LumaViewModel(
     fun sendMessage(other: UserProfile, text: String) {
         if (text.isBlank()) return
         viewModelScope.launch {
+            profileInitJob.join()
             socialRepo.sendMessage(currentProfileOrFallback(), other, text)
                 .onFailure { _events.tryEmit(it.localizedMessage ?: "Message could not be sent.") }
         }

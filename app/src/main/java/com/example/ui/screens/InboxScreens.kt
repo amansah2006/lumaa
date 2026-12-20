@@ -404,7 +404,8 @@ fun ChatThreadScreen(
                     ) {
                         items(messages, key = { it.id }) { msg ->
                             val isMine = msg.senderId == currentUserId
-                            val hearted = msg.likedBy.isNotEmpty()
+                            val heartedByMe = currentUserId in msg.likedBy
+                            val heartCount = msg.likedBy.size
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start,
@@ -429,13 +430,26 @@ fun ChatThreadScreen(
                                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                                         )
                                     }
-                                    if (hearted) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Favorite,
-                                            contentDescription = "Hearted message",
-                                            tint = LumaRose,
-                                            modifier = Modifier.padding(top = 2.dp, start = 4.dp, end = 4.dp).size(14.dp)
-                                        )
+                                    if (heartCount > 0) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.padding(top = 2.dp, start = 4.dp, end = 4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Favorite,
+                                                contentDescription = "Hearted message",
+                                                tint = if (heartedByMe) LumaRose else LumaRose.copy(alpha = 0.72f),
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            if (heartCount > 1) {
+                                                Spacer(Modifier.width(2.dp))
+                                                Text(
+                                                    text = heartCount.toString(),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }

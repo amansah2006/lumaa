@@ -62,29 +62,30 @@ fun StoryViewerDialog(
     onDismiss: () -> Unit,
 ) {
     if (stories.isEmpty()) return
-    var currentIndex by remember(initialIndex, stories) {
+    var currentIndex by remember(initialIndex) {
         mutableIntStateOf(initialIndex.coerceIn(0, stories.lastIndex))
     }
+    val safeIndex = currentIndex.coerceIn(0, stories.lastIndex)
     var isPaused by remember { mutableStateOf(false) }
-    var liked by remember(currentIndex) { mutableStateOf(false) }
-    val progress = remember(currentIndex) { Animatable(0f) }
+    var liked by remember(safeIndex) { mutableStateOf(false) }
+    val progress = remember(safeIndex) { Animatable(0f) }
 
-    val story = stories[currentIndex]
+    val story = stories[safeIndex]
 
-    LaunchedEffect(currentIndex) {
+    LaunchedEffect(story.id) {
         onStoryViewed(story)
         progress.snapTo(0f)
     }
 
-    LaunchedEffect(currentIndex, isPaused) {
+    LaunchedEffect(safeIndex, isPaused) {
         if (!isPaused) {
             val remainingMs = ((1f - progress.value) * 5200f).toInt().coerceAtLeast(100)
             progress.animateTo(
                 targetValue = 1f,
                 animationSpec = tween(durationMillis = remainingMs, easing = LinearEasing)
             )
-            if (currentIndex < stories.lastIndex) {
-                currentIndex += 1
+            if (safeIndex < stories.lastIndex) {
+                currentIndex = safeIndex + 1
             } else {
                 onDismiss()
             }
@@ -99,7 +100,7 @@ fun StoryViewerDialog(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black)
-                .pointerInput(currentIndex) {
+                .pointerInput(safeIndex) {
                     detectTapGestures(
                         onPress = {
                             isPaused = true
@@ -108,9 +109,9 @@ fun StoryViewerDialog(
                         },
                         onTap = { offset ->
                             if (offset.x < size.width * 0.35f) {
-                                if (currentIndex > 0) currentIndex -= 1
+                                if (safeIndex > 0) currentIndex = safeIndex - 1
                             } else {
-                                if (currentIndex < stories.lastIndex) currentIndex += 1
+                                if (safeIndex < stories.lastIndex) currentIndex = safeIndex + 1
                                 else onDismiss()
                             }
                         }
@@ -157,8 +158,8 @@ fun StoryViewerDialog(
                 ) {
                     stories.forEachIndexed { index, _ ->
                         val frac = when {
-                            index < currentIndex -> 1f
-                            index == currentIndex -> progress.value
+                            index < safeIndex -> 1f
+                            index == safeIndex -> progress.value
                             else -> 0f
                         }
                         Box(

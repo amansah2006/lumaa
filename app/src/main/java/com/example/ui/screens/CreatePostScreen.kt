@@ -190,9 +190,15 @@ fun CreatePostScreen(
                         baseTags.add(it.groupValues[1].lowercase())
                     }
                     scope.launch {
-                        val finalBmp = selectedBitmap?.let { bmp ->
-                            withContext(Dispatchers.Default) {
-                                ImageUtils.applyFilterToBitmap(bmp, selectedFilter, filterIntensity)
+                        val useLightweightTemplate = selectedTemplateKey != null &&
+                            (selectedFilter == MediaFilter.ORIGINAL || kotlin.math.abs(filterIntensity - 0.85f) < 0.05f)
+                        val finalBmp = if (useLightweightTemplate) {
+                            null
+                        } else {
+                            selectedBitmap?.let { bmp ->
+                                withContext(Dispatchers.Default) {
+                                    ImageUtils.applyFilterToBitmap(bmp, selectedFilter, filterIntensity)
+                                }
                             }
                         }
                         onPublish(
@@ -350,7 +356,7 @@ fun CreatePostScreen(
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(EditorialShowcase.featuredTemplates) { (tplKey, cat) ->
                         val res = EditorialShowcase.drawableForTemplate(tplKey) ?: return@items
-                        val isChosen = selectedTemplateKey == tplKey && selectedBitmap == null
+                        val isChosen = selectedTemplateKey == tplKey
                         Image(
                             painter = painterResource(res),
                             contentDescription = "Sample $cat",
@@ -514,7 +520,10 @@ fun CreatePostScreen(
                     Button(
                         onClick = {
                             scope.launch {
-                                val filtered = selectedBitmap?.let {
+                                val sourceBmp = selectedBitmap ?: templateRes?.let { resId ->
+                                    ImageUtils.decodeDrawableBitmap(context, resId)
+                                }
+                                val filtered = sourceBmp?.let {
                                     withContext(Dispatchers.Default) {
                                         ImageUtils.applyFilterToBitmap(it, selectedFilter, filterIntensity)
                                     }
@@ -522,7 +531,7 @@ fun CreatePostScreen(
                                 onGenerateAiCaptions(filtered, selectedMood, selectedCategory, location)
                             }
                         },
-                        enabled = aiCaptionState !is AiCaptionUiState.Loading,
+                        enabled = hasMedia && aiCaptionState !is AiCaptionUiState.Loading,
                         shape = RoundedCornerShape(18.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.secondary,

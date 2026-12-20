@@ -33,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,6 +43,7 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
@@ -88,7 +90,12 @@ fun LumaAvatar(
     viewedStory: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    val decoded = remember(avatarBase64) { ImageUtils.decodeBase64Image(avatarBase64) }
+    val decoded by produceState<ImageBitmap?>(
+        initialValue = ImageUtils.getCachedBase64Image(avatarBase64),
+        key1 = avatarBase64
+    ) {
+        value = ImageUtils.decodeBase64ImageAsync(avatarBase64)
+    }
     val ringWidth = if (hasStoryRing) 2.5.dp else 0.dp
     val ringPadding = if (hasStoryRing) 3.dp else 0.dp
 
@@ -124,7 +131,7 @@ fun LumaAvatar(
     ) {
         when {
             decoded != null -> Image(
-                bitmap = decoded,
+                bitmap = decoded!!,
                 contentDescription = "$displayName avatar",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize().clip(CircleShape)
@@ -154,7 +161,12 @@ fun LumaMediaImage(
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
 ) {
-    val decoded = remember(imageBase64) { ImageUtils.decodeBase64Image(imageBase64) }
+    val decoded by produceState<ImageBitmap?>(
+        initialValue = ImageUtils.getCachedBase64Image(imageBase64),
+        key1 = imageBase64
+    ) {
+        value = ImageUtils.decodeBase64ImageAsync(imageBase64)
+    }
     val templateRes = remember(templateKey) { EditorialShowcase.drawableForTemplate(templateKey) }
     val filter = remember(filterId) { MediaFilter.fromId(filterId) }
     // Base64 uploads already bake the selected filter into pixels; templates apply preview matrix
@@ -164,7 +176,7 @@ fun LumaMediaImage(
 
     when {
         decoded != null -> Image(
-            bitmap = decoded,
+            bitmap = decoded!!,
             contentDescription = contentDescription,
             contentScale = contentScale,
             modifier = modifier,
