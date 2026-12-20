@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -30,15 +31,19 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -73,16 +78,19 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import com.example.data.AiCaptionUiState
 import com.example.data.EditorialShowcase
 import com.example.data.ImageUtils
 import com.example.data.LUMA_CATEGORIES
 import com.example.data.LUMA_MOODS
 import com.example.data.MediaFilter
+import com.example.ui.components.LumaVideoPlayer
 import com.example.ui.theme.LumaAiGradient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -95,6 +103,7 @@ fun CreatePostScreen(
     onResetAiCaptions: () -> Unit,
     onPublish: (
         bitmap: Bitmap?,
+        videoUri: Uri?,
         templateKey: String?,
         filterId: String,
         caption: String,
@@ -112,6 +121,9 @@ fun CreatePostScreen(
 
     var mode by remember(initialMode) { mutableStateOf(initialMode) }
     var selectedBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var selectedVideoUri by remember { mutableStateOf<Uri?>(null) }
+    var previewMuted by remember { mutableStateOf(false) }
+    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
     var selectedTemplateKey by remember(initialTemplateKey) { mutableStateOf(initialTemplateKey) }
     var selectedFilter by remember { mutableStateOf(MediaFilter.ORIGINAL) }
     var filterIntensity by remember { mutableFloatStateOf(0.85f) }
@@ -132,22 +144,74 @@ fun CreatePostScreen(
         }
     }
 
-    val photoPicker = rememberLauncherForActivityResult(
+    val mediaPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
         if (uri != null) {
             loadingImage = true
             onResetAiCaptions()
             scope.launch {
-                val bmp = ImageUtils.decodeResizedBitmap(context, uri, maxEdgePx = 920)
-                selectedBitmap = bmp
-                selectedTemplateKey = null
+                val mime = context.contentResolver.getType(uri).orEmpty()
+                if (mime.startsWith("video/")) {
+                    selectedVideoUri = uri
+                    selectedTemplateKey = null
+                    selectedBitmap = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val retriever = MediaMetadataRetriever()
+                            try {
+                                retriever.setDataSource(context, uri)
+                                retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                            } finally {
+                                retriever.release()
+                            }
+                        }.getOrNull()
+                    }
+                } else {
+                    selectedVideoUri = null
+                    selectedBitmap = ImageUtils.decodeResizedBitmap(context, uri, maxEdgePx = 920)
+                    selectedTemplateKey = null
+                }
                 loadingImage = false
             }
         }
     }
 
-    val hasMedia = selectedBitmap != null || selectedTemplateKey != null
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success: Boolean ->
+        val capturedUri = pendingCameraUri
+        if (success && capturedUri != null) {
+            loadingImage = true
+            onResetAiCaptions()
+            scope.launch {
+                selectedVideoUri = null
+                selectedTemplateKey = null
+                selectedBitmap = ImageUtils.decodeResizedBitmap(context, capturedUri, maxEdgePx = 920)
+                loadingImage = false
+            }
+        }
+    }
+
+    fun launchCamera() {
+        runCatching {
+            val cameraDir = File(context.cacheDir, "camera").apply { mkdirs() }
+            val photoFile = File(cameraDir, "luma_${System.currentTimeMillis()}.jpg")
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", photoFile)
+            pendingCameraUri = uri
+            cameraLauncher.launch(uri)
+        }
+    }
+
+    fun launchGalleryPicker() {
+        val mediaType = if (mode == "REEL") {
+            ActivityResultContracts.PickVisualMedia.ImageAndVideo
+        } else {
+            ActivityResultContracts.PickVisualMedia.ImageOnly
+        }
+        mediaPicker.launch(PickVisualMediaRequest(mediaType))
+    }
+
+    val hasMedia = selectedBitmap != null || selectedVideoUri != null || selectedTemplateKey != null
     val previewFilter = remember(selectedFilter, filterIntensity) {
         ImageUtils.composeColorFilter(selectedFilter, filterIntensity)
     }
@@ -190,9 +254,9 @@ fun CreatePostScreen(
                         baseTags.add(it.groupValues[1].lowercase())
                     }
                     scope.launch {
-                        val useLightweightTemplate = selectedTemplateKey != null &&
+                        val useLightweightTemplate = selectedVideoUri == null && selectedTemplateKey != null &&
                             (selectedFilter == MediaFilter.ORIGINAL || kotlin.math.abs(filterIntensity - 0.85f) < 0.05f)
-                        val finalBmp = if (useLightweightTemplate) {
+                        val finalBmp = if (selectedVideoUri != null || useLightweightTemplate) {
                             null
                         } else {
                             selectedBitmap?.let { bmp ->
@@ -203,6 +267,7 @@ fun CreatePostScreen(
                         }
                         onPublish(
                             finalBmp,
+                            selectedVideoUri,
                             selectedTemplateKey,
                             selectedFilter.id,
                             caption,
@@ -261,7 +326,13 @@ fun CreatePostScreen(
                         modifier = Modifier
                             .weight(1f)
                             .height(40.dp)
-                            .clickable { mode = key }
+                            .clickable {
+                                mode = key
+                                if (key != "REEL" && selectedVideoUri != null) {
+                                    selectedVideoUri = null
+                                    selectedBitmap = null
+                                }
+                            }
                             .testTag("mode_${key.lowercase()}")
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -275,7 +346,7 @@ fun CreatePostScreen(
                 }
             }
 
-            // Image Preview / Picker Card
+            // Media Preview / Picker Card
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -283,15 +354,39 @@ fun CreatePostScreen(
                     .clip(RoundedCornerShape(22.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant)
                     .clickable {
-                        photoPicker.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                        )
+                        if (selectedVideoUri != null) previewMuted = !previewMuted
+                        else launchGalleryPicker()
                     }
                     .testTag("photo_picker_area"),
                 contentAlignment = Alignment.Center
             ) {
                 when {
                     loadingImage -> CircularProgressIndicator()
+                    selectedVideoUri != null -> {
+                        LumaVideoPlayer(
+                            videoUri = selectedVideoUri.toString(),
+                            isPlaying = true,
+                            isMuted = previewMuted,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(12.dp)
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.58f))
+                                .clickable { previewMuted = !previewMuted },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (previewMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                                contentDescription = if (previewMuted) "Unmute video" else "Mute video",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                     selectedBitmap != null -> Image(
                         bitmap = remember(selectedBitmap) { selectedBitmap!!.asImageBitmap() },
                         contentDescription = "Selected photo preview",
@@ -318,7 +413,7 @@ fun CreatePostScreen(
                         )
                         Spacer(Modifier.height(10.dp))
                         Text(
-                            text = "Choose a photo from your gallery",
+                            text = if (mode == "REEL") "Choose a video or photo for your reel" else "Choose a photo or snap with camera",
                             style = MaterialTheme.typography.titleMedium,
                             textAlign = TextAlign.Center,
                         )
@@ -333,30 +428,41 @@ fun CreatePostScreen(
                 }
             }
 
-            // Quick Sample Editorial Strip (optional starter inspiration)
+            // Gallery + Camera + Sample Templates Strip
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 OutlinedButton(
-                    onClick = {
-                        photoPicker.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                        )
-                    },
+                    onClick = { launchGalleryPicker() },
                     shape = RoundedCornerShape(20.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     modifier = Modifier.testTag("choose_photo_button")
                 ) {
                     Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(if (hasMedia) "Change photo" else "Pick photo")
+                    Text(if (hasMedia) "Gallery" else if (mode == "REEL") "Pick media" else "Pick photo")
                 }
 
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = { launchCamera() },
+                    shape = RoundedCornerShape(20.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.testTag("camera_capture_button")
+                ) {
+                    Icon(Icons.Rounded.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Camera")
+                }
+
+                LazyRow(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     items(EditorialShowcase.featuredTemplates) { (tplKey, cat) ->
                         val res = EditorialShowcase.drawableForTemplate(tplKey) ?: return@items
-                        val isChosen = selectedTemplateKey == tplKey
+                        val isChosen = selectedTemplateKey == tplKey && selectedVideoUri == null
                         Image(
                             painter = painterResource(res),
                             contentDescription = "Sample $cat",
@@ -370,6 +476,7 @@ fun CreatePostScreen(
                                 )
                                 .clickable {
                                     scope.launch {
+                                        selectedVideoUri = null
                                         selectedTemplateKey = tplKey
                                         selectedCategory = cat
                                         selectedBitmap = ImageUtils.decodeDrawableBitmap(context, res)
@@ -381,8 +488,8 @@ fun CreatePostScreen(
                 }
             }
 
-            // Live Filter Strip
-            AnimatedVisibility(visible = hasMedia) {
+            // Live Filter Strip (photo mode)
+            AnimatedVisibility(visible = hasMedia && selectedVideoUri == null) {
                 Column {
                     Text(
                         text = "Filters",

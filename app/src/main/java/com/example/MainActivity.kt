@@ -11,11 +11,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.example.data.configureAppCheck
+import com.example.data.isFirebaseConfigured
 import com.example.ui.LumaApp
 import com.example.ui.screens.AuthScreen
 import com.example.ui.theme.LumaTheme
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 
 class MainActivity : ComponentActivity() {
@@ -29,8 +31,14 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             LumaTheme {
-                var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
-                DisposableEffect(Unit) {
+                val firebaseReady = remember { isFirebaseConfigured(this) }
+                var currentUser by remember {
+                    mutableStateOf<FirebaseUser?>(if (firebaseReady) Firebase.auth.currentUser else null)
+                }
+                var demoMode by remember { mutableStateOf(false) }
+
+                DisposableEffect(firebaseReady) {
+                    if (!firebaseReady) return@DisposableEffect onDispose {}
                     val listener = FirebaseAuth.AuthStateListener { auth ->
                         currentUser = auth.currentUser
                     }
@@ -39,13 +47,34 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val user = currentUser
-                if (user == null) {
-                    AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
-                } else {
-                    key(user.uid) {
-                        LumaApp(
-                            currentUserId = user.uid,
-                            onSignedOut = { currentUser = null }
+                when {
+                    firebaseReady && user != null -> {
+                        key(user.uid) {
+                            LumaApp(
+                                currentUserId = user.uid,
+                                isDemoMode = false,
+                                onSignedOut = { currentUser = null }
+                            )
+                        }
+                    }
+                    demoMode -> {
+                        key("demo_user") {
+                            LumaApp(
+                                currentUserId = "demo_user",
+                                isDemoMode = true,
+                                onSignedOut = { demoMode = false }
+                            )
+                        }
+                    }
+                    else -> {
+                        AuthScreen(
+                            isFirebaseReady = firebaseReady,
+                            onAuthSuccess = {
+                                if (firebaseReady) {
+                                    currentUser = Firebase.auth.currentUser
+                                }
+                            },
+                            onEnterDemoMode = { demoMode = true }
                         )
                     }
                 }

@@ -59,6 +59,8 @@ service cloud.firestore {
         isOptString(data, 'authorAvatarBase64', 250000) &&
         isOptString(data, 'authorAvatarUrl', 1000) &&
         isOptString(data, 'imageBase64', 650000) &&
+        isOptString(data, 'imageUrl', 1500) &&
+        isOptString(data, 'videoUrl', 1500) &&
         isOptString(data, 'templateKey', 80) &&
         data.filterId is string && data.filterId.size() >= 1 && data.filterId.size() <= 40 &&
         data.caption is string && data.caption.size() <= 2200 &&
@@ -94,6 +96,8 @@ service cloud.firestore {
         isOptString(data, 'authorAvatarBase64', 250000) &&
         isOptString(data, 'authorAvatarUrl', 1000) &&
         isOptString(data, 'imageBase64', 650000) &&
+        isOptString(data, 'imageUrl', 1500) &&
+        isOptString(data, 'videoUrl', 1500) &&
         isOptString(data, 'templateKey', 80) &&
         data.caption is string && data.caption.size() <= 200 &&
         isValidStringList(data.viewerIds, 200) &&
@@ -256,15 +260,15 @@ service cloud.firestore {
         incoming().likesCount == 0 &&
         incoming().commentsCount == 0 &&
         incoming().keys().hasAll(['authorId', 'authorUsername', 'authorName', 'filterId', 'caption', 'tags', 'category', 'likesCount', 'commentsCount', 'mediaType', 'visibility', 'createdAt']) &&
-        incoming().keys().hasOnly(['authorId', 'authorUsername', 'authorName', 'authorAvatarBase64', 'authorAvatarUrl', 'imageBase64', 'templateKey', 'filterId', 'caption', 'location', 'tags', 'category', 'likesCount', 'commentsCount', 'mediaType', 'audioLabel', 'visibility', 'createdAt']) &&
+        incoming().keys().hasOnly(['authorId', 'authorUsername', 'authorName', 'authorAvatarBase64', 'authorAvatarUrl', 'imageBase64', 'imageUrl', 'videoUrl', 'templateKey', 'filterId', 'caption', 'location', 'tags', 'category', 'likesCount', 'commentsCount', 'mediaType', 'audioLabel', 'visibility', 'createdAt']) &&
         isValidPost(incoming());
 
       allow update: if isSignedIn() && isValidPost(incoming()) && (
-        // Author edit action
+        // Author edit action or creator profile snapshot sync
         (existing().authorId == request.auth.uid &&
           incoming().authorId == existing().authorId &&
           incoming().createdAt == existing().createdAt &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['caption', 'location', 'tags', 'category'])) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['caption', 'location', 'tags', 'category', 'authorUsername', 'authorName', 'authorAvatarBase64', 'authorAvatarUrl'])) ||
         // Like counter increment/decrement atomically paired with caller's like record
         (incoming().authorId == existing().authorId &&
           incoming().createdAt == existing().createdAt &&
@@ -316,7 +320,7 @@ service cloud.firestore {
       allow create: if isSignedIn() && isValidId(storyId) &&
         incoming().authorId == request.auth.uid &&
         incoming().keys().hasAll(['authorId', 'authorUsername', 'caption', 'viewerIds', 'visibility', 'createdAt']) &&
-        incoming().keys().hasOnly(['authorId', 'authorUsername', 'authorAvatarBase64', 'authorAvatarUrl', 'imageBase64', 'templateKey', 'caption', 'viewerIds', 'visibility', 'createdAt']) &&
+        incoming().keys().hasOnly(['authorId', 'authorUsername', 'authorAvatarBase64', 'authorAvatarUrl', 'imageBase64', 'imageUrl', 'videoUrl', 'templateKey', 'caption', 'viewerIds', 'visibility', 'createdAt']) &&
         isValidStory(incoming());
 
       allow update: if isSignedIn() && isValidStory(incoming()) &&

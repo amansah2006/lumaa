@@ -13,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import com.example.data.AiCaptionUiState
@@ -23,6 +24,7 @@ import com.example.data.Post
 import com.example.data.Story
 import com.example.data.UiState
 import com.example.data.UserProfile
+import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.CreatePostScreen
 import com.example.ui.screens.ExploreScreen
 import com.example.ui.screens.FeedScreen
@@ -66,7 +68,7 @@ class LumaComposeRobolectricTest {
                     isPublishing = false,
                     onGenerateAiCaptions = { _, _, _, _ -> },
                     onResetAiCaptions = {},
-                    onPublish = { _, _, _, _, _, _, _, _, _ -> },
+                    onPublish = { _, _, _, _, _, _, _, _, _, _ -> },
                     onClose = {}
                 )
             }
@@ -74,6 +76,7 @@ class LumaComposeRobolectricTest {
 
         composeRule.onNodeWithTag("generate_ai_caption_button").assertIsNotEnabled()
         composeRule.onNodeWithTag("publish_button").assertIsNotEnabled()
+        composeRule.onNodeWithTag("camera_capture_button").assertExists()
 
         composeRule.onNodeWithContentDescription("Sample Architecture").performClick()
 
@@ -182,5 +185,67 @@ class LumaComposeRobolectricTest {
 
         composeRule.onNodeWithTag("explore_tile_showcase_street").assertExists()
         composeRule.onNodeWithTag("explore_tile_showcase_arch").assertDoesNotExist()
+    }
+
+    @Test
+    fun `AuthScreen shows offline preview option when Firebase is not configured`() {
+        var enteredDemo = false
+        composeRule.setContent {
+            LumaTheme {
+                AuthScreen(
+                    isFirebaseReady = false,
+                    onAuthSuccess = {},
+                    onEnterDemoMode = { enteredDemo = true }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("offline_demo_button")
+            .assertExists()
+            .performScrollTo()
+            .performClick()
+        assertTrue(enteredDemo)
+    }
+
+    @Test
+    fun `LumaViewModel offline mode creates posts, toggles likes, and manages comments`() = runTest {
+        val vm = com.example.viewmodel.LumaViewModel(
+            currentUserId = "demo_user",
+            socialRepo = null,
+        )
+
+        var published = false
+        vm.publishMedia(
+            bitmap = null,
+            templateKey = "editorial_arch",
+            filterId = "warm",
+            caption = "Testing offline device flow",
+            location = "Jaipur",
+            tags = listOf("architecture"),
+            category = "Architecture",
+            mode = "POST",
+            audioLabel = null,
+            onSuccess = { published = true }
+        )
+        composeRule.waitUntil(timeoutMillis = 3000) {
+            val state = vm.postsState.value as? UiState.Success
+            published && (state?.data?.isNotEmpty() == true)
+        }
+
+        val created = (vm.postsState.value as UiState.Success).data.first()
+        assertEquals("Testing offline device flow", created.caption)
+
+        vm.toggleLike(created)
+        assertTrue(created.id in vm.likedPostIds.value)
+        assertEquals(1L, (vm.postsState.value as UiState.Success).data.first().likesCount)
+
+        vm.addComment(created, "Clean architecture!")
+        val comments = (vm.activeComments.value as UiState.Success).data
+        assertEquals(1, comments.size)
+        assertEquals(1L, (vm.postsState.value as UiState.Success).data.first().commentsCount)
+
+        vm.deleteComment(created, comments.first())
+        assertEquals(0, (vm.activeComments.value as UiState.Success).data.size)
+        assertEquals(0L, (vm.postsState.value as UiState.Success).data.first().commentsCount)
     }
 }

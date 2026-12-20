@@ -202,6 +202,18 @@ object ImageUtils {
         encoded
     }
 
+    suspend fun encodeToJpegBytes(
+        bitmap: Bitmap,
+        maxEdgePx: Int = 1280,
+        quality: Int = 86,
+    ): ByteArray = withContext(Dispatchers.Default) {
+        val scaled = scaleDown(bitmap, maxEdgePx)
+        val out = ByteArrayOutputStream()
+        scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)
+        if (scaled !== bitmap) scaled.recycle()
+        out.toByteArray()
+    }
+
     private fun compress(bitmap: Bitmap, quality: Int): String {
         val out = ByteArrayOutputStream()
         bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)

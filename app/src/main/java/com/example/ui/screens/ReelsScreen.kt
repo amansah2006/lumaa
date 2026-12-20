@@ -28,6 +28,8 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.FavoriteBorder
@@ -44,6 +46,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -64,6 +67,7 @@ import com.example.data.Post
 import com.example.ui.components.DoubleTapHeartOverlay
 import com.example.ui.components.LumaAvatar
 import com.example.ui.components.LumaMediaImage
+import com.example.ui.components.LumaVideoPlayer
 import com.example.ui.components.formatCompactCount
 import com.example.ui.theme.LumaRose
 
@@ -86,6 +90,7 @@ fun ReelsScreen(
     modifier: Modifier = Modifier,
 ) {
     val pagerState = rememberPagerState(pageCount = { reels.size.coerceAtLeast(1) })
+    var isMuted by remember { mutableStateOf(false) }
 
     Box(
         modifier = modifier
@@ -106,10 +111,13 @@ fun ReelsScreen(
                 ReelPageItem(
                     reel = reel,
                     currentUserId = currentUserId,
+                    isActive = pagerState.settledPage == page,
+                    isMuted = isMuted,
                     isLiked = isLiked,
                     isSaved = isSaved,
                     isFollowing = isFollowing,
                     likeCount = count,
+                    onToggleMute = { isMuted = !isMuted },
                     onToggleLike = { onToggleLike(reel) },
                     onDoubleTapLike = { onDoubleTapLike(reel) },
                     onOpenComments = { onOpenComments(reel) },
@@ -153,10 +161,13 @@ fun ReelsScreen(
 private fun ReelPageItem(
     reel: Post,
     currentUserId: String,
+    isActive: Boolean,
+    isMuted: Boolean,
     isLiked: Boolean,
     isSaved: Boolean,
     isFollowing: Boolean,
     likeCount: Long,
+    onToggleMute: () -> Unit,
     onToggleLike: () -> Unit,
     onDoubleTapLike: () -> Unit,
     onOpenComments: () -> Unit,
@@ -166,6 +177,8 @@ private fun ReelPageItem(
 ) {
     val context = LocalContext.current
     var heartTrigger by remember { mutableIntStateOf(0) }
+    val videoUrl = reel.videoUrl
+    val hasVideo = !videoUrl.isNullOrBlank()
 
     val motion = rememberInfiniteTransition(label = "ken_burns")
     val zoom by motion.animateFloat(
@@ -190,8 +203,11 @@ private fun ReelPageItem(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .pointerInput(reel.id) {
+            .pointerInput(reel.id, hasVideo) {
                 detectTapGestures(
+                    onTap = {
+                        if (hasVideo) onToggleMute()
+                    },
                     onDoubleTap = {
                         heartTrigger += 1
                         onDoubleTapLike()
@@ -199,19 +215,46 @@ private fun ReelPageItem(
                 )
             }
     ) {
-        LumaMediaImage(
-            imageBase64 = reel.imageBase64,
-            templateKey = reel.templateKey,
-            filterId = reel.filterId,
-            contentDescription = reel.caption.ifBlank { "Reel by ${reel.authorUsername}" },
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    scaleX = zoom
-                    scaleY = zoom
-                }
-        )
+        if (!videoUrl.isNullOrBlank()) {
+            LumaVideoPlayer(
+                videoUri = videoUrl,
+                isPlaying = isActive,
+                isMuted = isMuted,
+                modifier = Modifier.fillMaxSize()
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 64.dp, end = 16.dp)
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.5f))
+                    .clickable(onClick = onToggleMute),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                    contentDescription = if (isMuted) "Unmute" else "Mute",
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        } else {
+            LumaMediaImage(
+                imageBase64 = reel.imageBase64,
+                imageUrl = reel.imageUrl,
+                templateKey = reel.templateKey,
+                filterId = reel.filterId,
+                contentDescription = reel.caption.ifBlank { "Reel by ${reel.authorUsername}" },
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = zoom
+                        scaleY = zoom
+                    }
+            )
+        }
 
         // Contrast scrims
         Box(

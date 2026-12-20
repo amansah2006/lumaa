@@ -274,13 +274,14 @@ fun ProfileScreen(
                             ) {
                                 LumaMediaImage(
                                     imageBase64 = post.imageBase64,
+                                    imageUrl = post.imageUrl,
                                     templateKey = post.templateKey,
                                     filterId = post.filterId,
                                     contentDescription = post.caption,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()
                                 )
-                                if (post.mediaType == "REEL") {
+                                if (post.mediaType == "REEL" || !post.videoUrl.isNullOrBlank()) {
                                     Icon(
                                         imageVector = Icons.Rounded.PlayArrow,
                                         contentDescription = "Reel",

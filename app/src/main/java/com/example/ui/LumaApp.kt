@@ -98,6 +98,7 @@ private sealed interface LumaOverlay {
 @Composable
 fun LumaApp(
     currentUserId: String,
+    isDemoMode: Boolean = false,
     onSignedOut: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -105,12 +106,12 @@ fun LumaApp(
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
     val vm: LumaViewModel = viewModel(
-        key = currentUserId,
+        key = "${currentUserId}_$isDemoMode",
         factory = viewModelFactory {
             initializer {
                 LumaViewModel(
                     currentUserId = currentUserId,
-                    socialRepo = SocialRepository(context.applicationContext),
+                    socialRepo = if (isDemoMode) null else SocialRepository(context.applicationContext),
                 )
             }
         }
@@ -119,7 +120,7 @@ fun LumaApp(
     val profileState by vm.currentUserProfile.collectAsStateWithLifecycle()
     val allCreators by vm.allCreators.collectAsStateWithLifecycle()
     val inspectedCreator by vm.inspectedCreator.collectAsStateWithLifecycle()
-    val postsState by vm.postsState.collectAsStateWithLifecycle()
+    val rawPostsState by vm.postsState.collectAsStateWithLifecycle()
     val storiesState by vm.storiesState.collectAsStateWithLifecycle()
     val likedPostIds by vm.likedPostIds.collectAsStateWithLifecycle()
     val showcaseLikedIds by vm.showcaseLikedIds.collectAsStateWithLifecycle()
@@ -135,6 +136,28 @@ fun LumaApp(
     val viewedShowcaseStories by vm.showcaseViewedStoryIds.collectAsStateWithLifecycle()
 
     val currentProfile = (profileState as? UiState.Success)?.data
+    val creatorMap = remember(allCreators, currentProfile) {
+        buildMap {
+            allCreators.forEach { put(it.userId, it) }
+            if (currentProfile != null) put(currentProfile.userId, currentProfile)
+        }
+    }
+    val postsState = remember(rawPostsState, creatorMap) {
+        when (val s = rawPostsState) {
+            is UiState.Success -> UiState.Success(
+                s.data.map { post ->
+                    val creator = creatorMap[post.authorId] ?: return@map post
+                    post.copy(
+                        authorName = creator.displayName.ifBlank { post.authorName },
+                        authorUsername = creator.username.ifBlank { post.authorUsername },
+                        authorAvatarBase64 = creator.avatarBase64 ?: post.authorAvatarBase64,
+                        authorAvatarUrl = creator.avatarUrl ?: post.authorAvatarUrl,
+                    )
+                }
+            )
+            else -> s
+        }
+    }
     val livePosts = (postsState as? UiState.Success)?.data.orEmpty()
     val allPosts = remember(livePosts) { livePosts + EditorialShowcase.curatedPosts }
     val reels = remember(allPosts) {
@@ -144,7 +167,14 @@ fun LumaApp(
             .distinctBy { it.id }
             .take(2.coerceAtLeast(explicit.size))
     }
-    val liveStories = (storiesState as? UiState.Success)?.data.orEmpty()
+    val liveStories = (storiesState as? UiState.Success)?.data.orEmpty().map { story ->
+        val creator = creatorMap[story.authorId] ?: return@map story
+        story.copy(
+            authorUsername = creator.username.ifBlank { story.authorUsername },
+            authorAvatarBase64 = creator.avatarBase64 ?: story.authorAvatarBase64,
+            authorAvatarUrl = creator.avatarUrl ?: story.authorAvatarUrl,
+        )
+    }
     val allStories = remember(liveStories) { liveStories + EditorialShowcase.curatedStories }
     val unreadNotifs = remember(notificationsState) {
         (notificationsState as? UiState.Success)?.data?.count { !it.seen } ?: 0
@@ -286,8 +316,20 @@ fun LumaApp(
                             isPublishing = isPublishing,
                             onGenerateAiCaptions = vm::generateAiCaptions,
                             onResetAiCaptions = vm::resetAiCaptions,
-                            onPublish = { bmp, tpl, filterId, cap, loc, tags, cat, mode, audio ->
-                                vm.publishMedia(bmp, tpl, filterId, cap, loc, tags, cat, mode, audio) {
+                            onPublish = { bmp, videoUri, tpl, filterId, cap, loc, tags, cat, mode, audio ->
+                                vm.publishMedia(
+                                    context = context.applicationContext,
+                                    bitmap = bmp,
+                                    videoUri = videoUri,
+                                    templateKey = tpl,
+                                    filterId = filterId,
+                                    caption = cap,
+                                    location = loc,
+                                    tags = tags,
+                                    category = cat,
+                                    mode = mode,
+                                    audioLabel = audio,
+                                ) {
                                     overlayStack.clear()
                                     currentTab = if (mode == "REEL") LumaTab.REELS else LumaTab.HOME
                                 }
@@ -370,7 +412,8 @@ fun LumaApp(
                                 onEditProfile = vm::updateProfile,
                                 onCreateFirstPost = { pushOverlay(LumaOverlay.Create()) },
                                 onSignOut = {
-                                    performSignOut(credentialManager, scope, onSignedOut)
+                                    if (isDemoMode) onSignedOut()
+                                    else performSignOut(credentialManager, scope, onSignedOut)
                                 },
                                 onBack = { popOverlay() }
                             )
@@ -454,7 +497,8 @@ fun LumaApp(
                                 onEditProfile = vm::updateProfile,
                                 onCreateFirstPost = { pushOverlay(LumaOverlay.Create()) },
                                 onSignOut = {
-                                    performSignOut(credentialManager, scope, onSignedOut)
+                                    if (isDemoMode) onSignedOut()
+                                    else performSignOut(credentialManager, scope, onSignedOut)
                                 },
                                 onBack = null
                             )

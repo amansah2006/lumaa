@@ -160,6 +160,7 @@ fun LumaMediaImage(
     contentDescription: String,
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
+    imageUrl: String? = null,
 ) {
     val decoded by produceState<ImageBitmap?>(
         initialValue = ImageUtils.getCachedBase64Image(imageBase64),
@@ -169,14 +170,22 @@ fun LumaMediaImage(
     }
     val templateRes = remember(templateKey) { EditorialShowcase.drawableForTemplate(templateKey) }
     val filter = remember(filterId) { MediaFilter.fromId(filterId) }
-    // Base64 uploads already bake the selected filter into pixels; templates apply preview matrix
-    val colorFilter = remember(templateRes, filter) {
-        if (decoded == null && templateRes != null) ImageUtils.composeColorFilter(filter, 0.85f) else null
+    // Base64 uploads and Storage URLs already bake the selected filter into pixels; templates apply preview matrix
+    val colorFilter = remember(templateRes, decoded, imageUrl, filter) {
+        if (decoded == null && imageUrl.isNullOrBlank() && templateRes != null) {
+            ImageUtils.composeColorFilter(filter, 0.85f)
+        } else null
     }
 
     when {
         decoded != null -> Image(
             bitmap = decoded!!,
+            contentDescription = contentDescription,
+            contentScale = contentScale,
+            modifier = modifier,
+        )
+        !imageUrl.isNullOrBlank() -> AsyncImage(
+            model = imageUrl,
             contentDescription = contentDescription,
             contentScale = contentScale,
             modifier = modifier,

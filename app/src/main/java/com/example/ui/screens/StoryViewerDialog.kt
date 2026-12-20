@@ -120,6 +120,7 @@ fun StoryViewerDialog(
         ) {
             LumaMediaImage(
                 imageBase64 = story.imageBase64,
+                imageUrl = story.imageUrl,
                 templateKey = story.templateKey,
                 contentDescription = story.caption.ifBlank { "${story.authorUsername}'s story" },
                 contentScale = ContentScale.Crop,

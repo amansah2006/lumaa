@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.content.Context
+import android.net.Uri
 import com.example.R
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
@@ -10,6 +11,8 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.snapshots
+import com.google.firebase.storage.FirebaseStorage
+import com.google.firebase.storage.storageMetadata
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -17,6 +20,7 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import java.util.UUID
 import kotlin.math.abs
 
 class SocialRepository(private val db: FirebaseFirestore) {
@@ -31,6 +35,67 @@ class SocialRepository(private val db: FirebaseFirestore) {
     private fun requireUserId(): String =
         auth.currentUser?.uid
             ?: throw IllegalStateException("Please sign in with Google to continue.")
+
+    private fun storageOrNull(): FirebaseStorage? = try {
+        val bucket = db.app.options.storageBucket
+        if (bucket.isNullOrBlank()) null else FirebaseStorage.getInstance(db.app)
+    } catch (_: Exception) {
+        null
+    }
+
+    fun isStorageAvailable(): Boolean = storageOrNull() != null
+
+    suspend fun uploadImageIfStorageAvailable(jpegBytes: ByteArray, folder: String): String? {
+        val storage = storageOrNull() ?: return null
+        val uid = auth.currentUser?.uid ?: return null
+        return try {
+            val ref = storage.reference.child("$folder/$uid/${UUID.randomUUID()}.jpg")
+            val metadata = storageMetadata { contentType = "image/jpeg" }
+            ref.putBytes(jpegBytes, metadata).await()
+            ref.downloadUrl.await().toString().take(1500)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    suspend fun uploadVideo(context: Context, videoUri: Uri): Result<String> {
+        val storage = storageOrNull()
+            ?: return Result.failure(
+                IllegalStateException("Video upload requires Firebase Storage enabled in your Firebase project.")
+            )
+        return try {
+            val uid = requireUserId()
+            val sizeBytes = context.contentResolver.openAssetFileDescriptor(videoUri, "r")?.use { it.length } ?: -1L
+            if (sizeBytes > 50L * 1024L * 1024L) {
+                return Result.failure(IllegalArgumentException("Video must be 50 MB or smaller."))
+            }
+            val mimeType = context.contentResolver.getType(videoUri) ?: "video/mp4"
+            val ext = when {
+                mimeType.contains("quicktime") -> "mov"
+                mimeType.contains("webm") -> "webm"
+                else -> "mp4"
+            }
+            val ref = storage.reference.child("reels/$uid/${UUID.randomUUID()}.$ext")
+            val metadata = storageMetadata { contentType = mimeType }
+            ref.putFile(videoUri, metadata).await()
+            Result.success(ref.downloadUrl.await().toString().take(1500))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun isUsernameTakenByOther(handle: String, ownUid: String): Boolean {
+        val snap = db.collection("users")
+            .whereEqualTo("username", handle)
+            .limit(2)
+            .get()
+            .await()
+        return snap.documents.any { it.id != ownUid }
+    }
 
     private fun <T> Flow<T>.logFirestoreErrors(op: OperationType, path: String, expectedUid: String): Flow<T> =
         catch { error ->
@@ -58,15 +123,23 @@ class SocialRepository(private val db: FirebaseFirestore) {
                 Result.success(existing)
             } else {
                 val baseName = user.displayName?.trim().takeUnless { it.isNullOrEmpty() } ?: "Luma Creator"
-                val rawHandle = (user.email?.substringBefore("@") ?: baseName)
+                val baseHandle = (user.email?.substringBefore("@") ?: baseName)
                     .lowercase()
                     .replace(Regex("[^a-z0-9._]"), "")
                     .take(24)
                     .ifBlank { "luma_${uid.take(6).lowercase()}" }
+                    .padEnd(2, '0')
+                val uniqueHandle = runCatching {
+                    if (isUsernameTakenByOther(baseHandle, uid)) {
+                        "${baseHandle.take(25)}_${uid.take(4).lowercase()}"
+                    } else {
+                        baseHandle
+                    }
+                }.getOrDefault(baseHandle)
                 val payload = buildMap<String, Any?> {
                     put("userId", uid)
                     put("displayName", baseName.take(60))
-                    put("username", rawHandle.padEnd(2, '0'))
+                    put("username", uniqueHandle)
                     put("bio", "Capturing light & quiet moments on Luma.")
                     put("avatarUrl", user.photoUrl?.toString()?.take(1000))
                     put("followersCount", 0L)
@@ -78,7 +151,7 @@ class SocialRepository(private val db: FirebaseFirestore) {
                 docRef.set(payload).await()
                 val created = docRef.get().await()
                     .toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    ?: UserProfile(id = uid, userId = uid, displayName = baseName, username = rawHandle)
+                    ?: UserProfile(id = uid, userId = uid, displayName = baseName, username = uniqueHandle)
                 Result.success(created)
             }
         } catch (e: CancellationException) {
@@ -125,6 +198,7 @@ class SocialRepository(private val db: FirebaseFirestore) {
         username: String,
         bio: String,
         avatarBase64: String? = null,
+        avatarUrl: String? = null,
     ): Result<Unit> {
         var docPath = "users"
         return try {
@@ -134,18 +208,44 @@ class SocialRepository(private val db: FirebaseFirestore) {
             val cleanBio = bio.trim().take(220)
             require(cleanName.isNotBlank()) { "Display name cannot be empty." }
             require(cleanHandle.length >= 2) { "Username must be at least 2 characters." }
+            if (isUsernameTakenByOther(cleanHandle, uid)) {
+                return Result.failure(IllegalArgumentException("Username @$cleanHandle is already taken."))
+            }
             val ref = db.collection("users").document(uid)
             docPath = ref.path
             val updates = buildMap<String, Any?> {
                 put("displayName", cleanName)
                 put("username", cleanHandle)
                 put("bio", cleanBio)
-                if (!avatarBase64.isNullOrBlank()) {
+                if (!avatarUrl.isNullOrBlank()) {
+                    put("avatarUrl", avatarUrl.take(1000))
+                } else if (!avatarBase64.isNullOrBlank()) {
                     put("avatarBase64", avatarBase64.take(250_000))
                 }
                 put("updatedAt", FieldValue.serverTimestamp())
             }.filterValues { it != null }
             ref.update(updates).await()
+
+            // Best-effort sync on recent authored posts/stories when rules allow
+            runCatching {
+                val recentPosts = db.collection("posts")
+                    .whereEqualTo("visibility", "PUBLIC")
+                    .whereEqualTo("authorId", uid)
+                    .limit(25)
+                    .get()
+                    .await()
+                if (!recentPosts.isEmpty) {
+                    val syncBatch = db.batch()
+                    val postUpdates = buildMap<String, Any?> {
+                        put("authorName", cleanName)
+                        put("authorUsername", cleanHandle)
+                        if (!avatarUrl.isNullOrBlank()) put("authorAvatarUrl", avatarUrl.take(1000))
+                        else if (!avatarBase64.isNullOrBlank()) put("authorAvatarBase64", avatarBase64.take(250_000))
+                    }.filterValues { it != null }
+                    recentPosts.documents.forEach { syncBatch.update(it.reference, postUpdates) }
+                    syncBatch.commit().await()
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -174,6 +274,8 @@ class SocialRepository(private val db: FirebaseFirestore) {
     suspend fun createPost(
         profile: UserProfile,
         imageBase64: String?,
+        imageUrl: String? = null,
+        videoUrl: String? = null,
         templateKey: String?,
         filterId: String,
         caption: String,
@@ -186,7 +288,9 @@ class SocialRepository(private val db: FirebaseFirestore) {
         var docPath = "posts"
         return try {
             val uid = requireUserId()
-            require(imageBase64 != null || templateKey != null) { "Please select a photo first." }
+            require(imageBase64 != null || imageUrl != null || videoUrl != null || templateKey != null) {
+                "Please select a photo or video first."
+            }
             val postRef = db.collection("posts").document()
             docPath = postRef.path
             val cleanTags = tags.map { it.trim().removePrefix("#").lowercase() }
@@ -199,6 +303,8 @@ class SocialRepository(private val db: FirebaseFirestore) {
                 put("authorAvatarBase64", profile.avatarBase64?.take(250_000))
                 put("authorAvatarUrl", profile.avatarUrl?.take(1000))
                 put("imageBase64", imageBase64?.take(650_000))
+                put("imageUrl", imageUrl?.take(1500))
+                put("videoUrl", videoUrl?.take(1500))
                 put("templateKey", templateKey?.take(80))
                 put("filterId", filterId.take(40).ifBlank { "original" })
                 put("caption", caption.trim().take(2200))
@@ -554,6 +660,8 @@ class SocialRepository(private val db: FirebaseFirestore) {
     suspend fun createStory(
         profile: UserProfile,
         imageBase64: String?,
+        imageUrl: String? = null,
+        videoUrl: String? = null,
         templateKey: String?,
         caption: String,
     ): Result<Unit> {
@@ -568,6 +676,8 @@ class SocialRepository(private val db: FirebaseFirestore) {
                 put("authorAvatarBase64", profile.avatarBase64?.take(250_000))
                 put("authorAvatarUrl", profile.avatarUrl?.take(1000))
                 put("imageBase64", imageBase64?.take(650_000))
+                put("imageUrl", imageUrl?.take(1500))
+                put("videoUrl", videoUrl?.take(1500))
                 put("templateKey", templateKey?.take(80))
                 put("caption", caption.trim().take(200))
                 put("viewerIds", emptyList<String>())

@@ -461,15 +461,21 @@ fun PostFeedCard(
             }
         }
 
-        // Photo Surface with Double-Tap Heart Burst
+        // Photo / Video Surface with Double-Tap Heart Burst
+        var videoMuted by remember(post.id) { mutableStateOf(true) }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp)
                 .clip(RoundedCornerShape(18.dp))
                 .aspectRatio(4f / 5f)
-                .pointerInput(post.id) {
+                .pointerInput(post.id, post.videoUrl) {
                     detectTapGestures(
+                        onTap = {
+                            if (!post.videoUrl.isNullOrBlank()) {
+                                videoMuted = !videoMuted
+                            }
+                        },
                         onDoubleTap = {
                             heartTrigger += 1
                             onDoubleTapLike()
@@ -478,14 +484,24 @@ fun PostFeedCard(
                 },
             contentAlignment = Alignment.Center
         ) {
-            LumaMediaImage(
-                imageBase64 = post.imageBase64,
-                templateKey = post.templateKey,
-                filterId = post.filterId,
-                contentDescription = post.caption.ifBlank { "Post by ${post.authorUsername}" },
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
+            if (!post.videoUrl.isNullOrBlank()) {
+                com.example.ui.components.LumaVideoPlayer(
+                    videoUri = post.videoUrl,
+                    isPlaying = true,
+                    isMuted = videoMuted,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                LumaMediaImage(
+                    imageBase64 = post.imageBase64,
+                    imageUrl = post.imageUrl,
+                    templateKey = post.templateKey,
+                    filterId = post.filterId,
+                    contentDescription = post.caption.ifBlank { "Post by ${post.authorUsername}" },
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
             DoubleTapHeartOverlay(triggerCount = heartTrigger)
         }
 
@@ -523,7 +539,7 @@ fun PostFeedCard(
                         type = "text/plain"
                         putExtra(Intent.EXTRA_TEXT, "@${post.authorUsername} on Luma: ${post.caption}")
                     }
-                    context.startActivity(Intent.createChooser(shareIntent, "Share via"))
+                    runCatching { context.startActivity(Intent.createChooser(shareIntent, "Share via")) }
                 },
                 modifier = Modifier.testTag("share_button_${post.id}")
             ) {

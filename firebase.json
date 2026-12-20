@@ -2,7 +2,8 @@
   "firestore": [
     {
       "database": "ai-studio-android-luma-1261468d-0db6-45ad-b9b4-07e4c2118931",
-      "rules": "firestore.rules"
+      "rules": "firestore.rules",
+      "indexes": "firestore.indexes.json"
     }
   ],
   "emulators": {

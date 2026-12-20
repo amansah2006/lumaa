@@ -239,13 +239,14 @@ private fun ExploreGridTile(
     ) {
         LumaMediaImage(
             imageBase64 = post.imageBase64,
+            imageUrl = post.imageUrl,
             templateKey = post.templateKey,
             filterId = post.filterId,
             contentDescription = post.caption.ifBlank { "Explore photo" },
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()
         )
-        if (post.mediaType == "REEL") {
+        if (post.mediaType == "REEL" || !post.videoUrl.isNullOrBlank()) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
